@@ -1,0 +1,33 @@
+from app.models.models import (
+    AICache,
+    AIResearchFact,
+    AIResearchRun,
+    College,
+    Deadline,
+    Grade,
+    Milestone,
+    Notification,
+    StudentAccess,
+    StudentFile,
+    StudentProfile,
+    Task,
+    User,
+    WeeklyReview,
+)
+
+__all__ = [
+    "User",
+    "StudentProfile",
+    "StudentAccess",
+    "StudentFile",
+    "Milestone",
+    "Task",
+    "College",
+    "Deadline",
+    "Grade",
+    "WeeklyReview",
+    "AIResearchRun",
+    "AIResearchFact",
+    "AICache",
+    "Notification",
+]

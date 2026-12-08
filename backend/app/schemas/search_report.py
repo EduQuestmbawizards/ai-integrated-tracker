@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+SearchSectionName = Literal[
+    "overview",
+    "eligibility",
+    "requirements",
+    "deadlines",
+    "cost",
+    "scholarships",
+    "financial_aid",
+    "how_to_apply",
+]
+
+ALL_SECTIONS: list[SearchSectionName] = [
+    "overview",
+    "eligibility",
+    "requirements",
+    "deadlines",
+    "cost",
+    "scholarships",
+    "financial_aid",
+    "how_to_apply",
+]
+
+
+class SearchSectionRequest(BaseModel):
+    canonical_name: str = Field(min_length=1, max_length=255)
+    short_name: str = Field(default="", max_length=64)
+    country: str = Field(default="USA", max_length=128)
+    official_domain: str = Field(default="", max_length=255)
+    course: str = Field(min_length=1, max_length=255)
+    degree_level: str = Field(default="Undergraduate", max_length=64)
+    intake: str = Field(default="Fall 2027", max_length=64)
+    citizenship: str = Field(default="", max_length=128)
+    curriculum: str = Field(default="A-Levels", max_length=128)
+    grades_summary: str = Field(default="")
+    section: SearchSectionName
+    refresh: bool = False
+
+
+class SearchReportItem(BaseModel):
+    label: str
+    value: str
+    source_url: str = ""
+    official_page_to_check: str = ""
+    academic_year: str = ""
+    last_checked_at: datetime
+    verification_status: Literal["Verified", "Not verified"] = "Not verified"
+    # Optional structured fields for deadlines / cost / scholarships
+    due_date: str | None = None
+    due_time: str | None = None
+    source_timezone: str | None = None
+    ist_datetime: str | None = None
+    is_estimated: bool = False
+    estimate_basis: str = ""
+    cycle_group: Literal["passed", "current", "next_cycle"] = "current"
+    currency: str | None = None
+    amount_original: float | None = None
+    amount_inr: float | None = None
+    exchange_rate_info: str | None = None
+    international_allowed: str | None = None
+
+
+class SearchSectionResponse(BaseModel):
+    section: SearchSectionName
+    provider: str
+    model: str
+    cached: bool = False
+    items: list[SearchReportItem] = Field(default_factory=list)
+    summary_note: str = ""
+
+
+class AddToTrackerPreviewItem(BaseModel):
+    kind: Literal["college", "milestone", "deadline", "task"]
+    title: str
+    detail: str
+    is_duplicate: bool = False
+
+
+class AddToTrackerRequest(BaseModel):
+    canonical_name: str
+    short_name: str = ""
+    country: str = "USA"
+    official_domain: str = ""
+    program: str = ""
+    cost_year_one: float | None = None
+    deadlines: list[dict] = Field(default_factory=list)
+    tasks: list[dict] = Field(default_factory=list)
+    milestones: list[dict] = Field(default_factory=list)
+    internal_lead_days: int = Field(default=14, ge=0, le=90)
+    confirm_estimated: bool = False
+    preview_only: bool = True
+
+
+class AddToTrackerResponse(BaseModel):
+    preview_only: bool
+    items: list[AddToTrackerPreviewItem]
+    created_college: bool = False
+    created_milestones: int = 0
+    created_deadlines: int = 0
+    created_tasks: int = 0
+    skipped_duplicates: int = 0
