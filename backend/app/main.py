@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app.api.routes import ai, auth, excel_and_reminders, students, tracker
 from app.core.config import get_settings
@@ -13,6 +14,9 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if Base.metadata.schema:
+        with engine.begin() as conn:
+            conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{Base.metadata.schema}"'))
     Base.metadata.create_all(bind=engine)
     yield
 

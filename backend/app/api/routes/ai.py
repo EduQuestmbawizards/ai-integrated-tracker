@@ -74,6 +74,17 @@ def resolve_university(
             candidates = adapter.resolve_unknown_university(payload.query, payload.country_hint)
         except ValueError:
             candidates = []
+        except Exception as exc:
+            msg = str(exc)
+            if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "insufficient_quota" in msg:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="AI provider (Groq/Gemini/OpenAI) quota exhausted or rate-limited.",
+                ) from exc
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"AI university lookup failed: {exc}",
+            ) from exc
 
     exact = is_exact_university_match(payload.query, candidates)
     return ResolveUniversityResponse(

@@ -89,6 +89,108 @@ KNOWN_UNIVERSITIES: list[UniversityCandidate] = [
         country="UK",
         official_domain="arts.ac.uk",
     ),
+    UniversityCandidate(
+        canonical_name="University of Oxford",
+        short_name="Oxford",
+        country="UK",
+        official_domain="ox.ac.uk",
+    ),
+    UniversityCandidate(
+        canonical_name="University of Cambridge",
+        short_name="Cambridge",
+        country="UK",
+        official_domain="cam.ac.uk",
+    ),
+    UniversityCandidate(
+        canonical_name="Imperial College London",
+        short_name="Imperial",
+        country="UK",
+        official_domain="imperial.ac.uk",
+    ),
+    UniversityCandidate(
+        canonical_name="London School of Economics",
+        short_name="LSE",
+        country="UK",
+        official_domain="lse.ac.uk",
+    ),
+    UniversityCandidate(
+        canonical_name="University College London",
+        short_name="UCL",
+        country="UK",
+        official_domain="ucl.ac.uk",
+    ),
+    UniversityCandidate(
+        canonical_name="Stanford University",
+        short_name="Stanford",
+        country="USA",
+        official_domain="stanford.edu",
+    ),
+    UniversityCandidate(
+        canonical_name="Harvard University",
+        short_name="Harvard",
+        country="USA",
+        official_domain="harvard.edu",
+    ),
+    UniversityCandidate(
+        canonical_name="Massachusetts Institute of Technology",
+        short_name="MIT",
+        country="USA",
+        official_domain="mit.edu",
+    ),
+    UniversityCandidate(
+        canonical_name="Columbia University",
+        short_name="Columbia",
+        country="USA",
+        official_domain="columbia.edu",
+    ),
+    UniversityCandidate(
+        canonical_name="University of Pennsylvania",
+        short_name="UPenn",
+        country="USA",
+        official_domain="upenn.edu",
+    ),
+    UniversityCandidate(
+        canonical_name="ETH Zurich",
+        short_name="ETH",
+        country="Switzerland",
+        official_domain="ethz.ch",
+    ),
+    UniversityCandidate(
+        canonical_name="University of Toronto",
+        short_name="UofT",
+        country="Canada",
+        official_domain="utoronto.ca",
+    ),
+    UniversityCandidate(
+        canonical_name="University of Melbourne",
+        short_name="Melbourne",
+        country="Australia",
+        official_domain="unimelb.edu.au",
+    ),
+    UniversityCandidate(
+        canonical_name="National University of Singapore",
+        short_name="NUS",
+        country="Singapore",
+        official_domain="nus.edu.sg",
+    ),
+    UniversityCandidate(
+        canonical_name="Maharshi Dayanand University",
+        short_name="MDU",
+        country="India",
+        official_domain="mdu.ac.in",
+    ),
+    UniversityCandidate(
+        canonical_name="University of Delhi",
+        short_name="DU",
+        country="India",
+        official_domain="du.ac.in",
+    ),
+    UniversityCandidate(
+        canonical_name="Ashoka University",
+        short_name="Ashoka",
+        country="India",
+        official_domain="ashoka.edu.in",
+    ),
 ]
 
 

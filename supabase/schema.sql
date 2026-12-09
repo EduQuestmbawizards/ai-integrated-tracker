@@ -1,9 +1,9 @@
--- University Application Tracker — Supabase SQL Schema
--- Run this directly in the Supabase Dashboard -> SQL Editor.
+-- University Application Tracker — Supabase SQL Schema (Isolated Schema: unitracker)
+-- Safe to run alongside other projects in the same Supabase database:
+-- All tables live inside the `unitracker` schema and never touch `public`.
 
-DROP TABLE IF EXISTS student_files, notifications, ai_cache, ai_research_facts,
-  ai_research_runs, weekly_reviews, grades, deadlines, colleges, tasks,
-  milestones, student_access, student_profiles, users CASCADE;
+CREATE SCHEMA IF NOT EXISTS unitracker;
+SET search_path TO unitracker, public;
 
 CREATE TABLE IF NOT EXISTS users (
     id VARCHAR(36) PRIMARY KEY,

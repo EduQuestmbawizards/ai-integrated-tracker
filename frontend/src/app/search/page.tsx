@@ -170,9 +170,13 @@ export default function UniversitySearchPage() {
     if (!selectedUni) return;
     setError(null);
     setPreview(null);
-    await Promise.allSettled(
-      SECTIONS.map((s) => runSingleSection(selectedUni, s.key, refresh))
-    );
+    // Run 2 sections at a time to stay well within free-tier TPM/TPD limits
+    for (let i = 0; i < SECTIONS.length; i += 2) {
+      const batch = SECTIONS.slice(i, i + 2);
+      await Promise.allSettled(
+        batch.map((s) => runSingleSection(selectedUni, s.key, refresh))
+      );
+    }
   }
 
   function extractYearOneCost(): number | null {

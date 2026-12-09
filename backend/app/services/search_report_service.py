@@ -18,7 +18,11 @@ from app.schemas.search_report import (
     SearchSectionRequest,
     SearchSectionResponse,
 )
-from app.services.ai_provider import _extract_json_object, get_ai_adapter
+from app.services.ai_provider import (
+    _extract_groq_citations,
+    _extract_json_object,
+    get_ai_adapter,
+)
 from app.services.calculations import compute_deadline_timing
 from app.services.url_verifier import verify_fact_source
 
@@ -114,6 +118,7 @@ def _build_section_prompt(req: SearchSectionRequest) -> str:
         "- If not found in web_search results, set value to 'Not found' and set official_page_to_check.\n"
         "- If only last year's figure exists, set is_estimated=true, label academic_year, "
         "and set estimate_basis.\n"
+        "- Prefer concise official HTML pages over large PDF brochures and keep values brief.\n"
         "- Return ONLY valid JSON matching:\n"
         '{"summary_note": "brief note", "items": [{'
         '"label": "item name", "value": "exact fact or Not found", '
@@ -131,7 +136,12 @@ def _build_section_prompt(req: SearchSectionRequest) -> str:
 def run_search_section(req: SearchSectionRequest, db: Session) -> SearchSectionResponse:
     settings = get_settings()
     provider_name = settings.ai_provider.strip().lower()
-    model_name = settings.gemini_model if provider_name == "gemini" else settings.openai_model
+    if provider_name == "groq":
+        model_name = settings.groq_model
+    elif provider_name == "gemini":
+        model_name = settings.gemini_model
+    else:
+        model_name = settings.openai_model
     cache_key = build_section_cache_key(req, provider_name, model_name)
     now = datetime.now(timezone.utc)
 
@@ -176,6 +186,32 @@ def run_search_section(req: SearchSectionRequest, db: Session) -> SearchSectionR
                     if url:
                         citations.append(str(url))
         raw_text = getattr(response, "output_text", "") or "{}"
+    elif provider_name == "groq":
+        alt = "openai/gpt-oss-120b" if model_name == "openai/gpt-oss-20b" else "openai/gpt-oss-20b"
+        msg = None
+        last_exc: Exception | None = None
+        # Always require live browser_search — never fall back to ungrounded memory
+        for groq_m in (model_name, alt):
+            try:
+                response = adapter.client.chat.completions.create(  # type: ignore[attr-defined]
+                    model=groq_m,
+                    messages=[{"role": "user", "content": prompt}],
+                    tools=[{"type": "browser_search"}],
+                    max_completion_tokens=1800,
+                )
+                msg = response.choices[0].message
+                model_name = groq_m
+                break
+            except Exception as exc:
+                last_exc = exc
+                if "429" in str(exc) or "rate_limit" in str(exc).lower():
+                    continue
+                raise
+        if msg is None:
+            assert last_exc is not None
+            raise last_exc
+        citations = _extract_groq_citations(msg)
+        raw_text = msg.content or "{}"
     else:
         config = types.GenerateContentConfig(
             tools=[types.Tool(google_search=types.GoogleSearch())],

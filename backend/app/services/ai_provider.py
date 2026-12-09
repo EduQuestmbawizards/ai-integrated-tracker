@@ -4,11 +4,12 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, cast
 
 from google import genai
 from google.genai import types
 from openai import OpenAI
+from openai.types.chat import ChatCompletionToolUnionParam
 from openai.types.responses import WebSearchToolParam
 
 from app.core.config import get_settings
@@ -101,7 +102,21 @@ def _extract_json_object(text: str) -> dict:
         brace_match = re.search(r"(\{.*\})", cleaned, flags=re.DOTALL)
         if brace_match:
             cleaned = brace_match.group(1)
-    return json.loads(cleaned)
+    # Remove trailing commas before } or ]
+    cleaned = re.sub(r",\s*([}\]])", r"\1", cleaned)
+    try:
+        return json.loads(cleaned, strict=False)
+    except json.JSONDecodeError:
+        # Fallback: extract individual item objects if outer array had a minor syntax glitch
+        items: list[dict] = []
+        for m in re.finditer(r"\{[^{}]*\"label\"[^{}]*\}", cleaned, flags=re.DOTALL):
+            try:
+                items.append(json.loads(re.sub(r",\s*\}", "}", m.group(0)), strict=False))
+            except json.JSONDecodeError:
+                continue
+        if items:
+            return {"summary_note": "", "items": items}
+        raise
 
 
 class OpenAIResearchAdapter:
@@ -244,9 +259,108 @@ class GeminiResearchAdapter:
         return [UniversityCandidate.model_validate(c) for c in data.get("candidates", [])]
 
 
+def _extract_groq_citations(message: object) -> list[str]:
+    citations: list[str] = []
+    for tool_ev in getattr(message, "executed_tools", None) or []:
+        sr = (
+            tool_ev.get("search_results")
+            if isinstance(tool_ev, dict)
+            else getattr(tool_ev, "search_results", None)
+        )
+        if not sr:
+            continue
+        results = (
+            sr.get("results") if isinstance(sr, dict) else getattr(sr, "results", None)
+        ) or []
+        for item in results:
+            u = item.get("url") if isinstance(item, dict) else getattr(item, "url", None)
+            if u:
+                citations.append(str(u))
+    return citations
+
+
+class GroqResearchAdapter:
+    def __init__(self, api_key: str, model: str) -> None:
+        self.client = OpenAI(api_key=api_key, base_url="https://api.groq.com/openai/v1")
+        self.model = model
+
+    def research_college(
+        self,
+        college_name: str,
+        official_domain: str,
+        program: str,
+        degree_level: str,
+        intake: str,
+        applicant_type: str,
+    ) -> ProviderResearchResult:
+        prompt = _build_research_prompt(
+            college_name, official_domain, program, degree_level, intake, applicant_type
+        )
+        groq_tools = cast(list[ChatCompletionToolUnionParam], [{"type": "browser_search"}])
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": prompt}],
+            tools=groq_tools,
+        )
+        msg = response.choices[0].message
+        citations = _extract_groq_citations(msg)
+        raw_text = msg.content or "{}"
+        parsed = _extract_json_object(raw_text)
+        structured = AIResearchStructuredOutput.model_validate(parsed)
+        return ProviderResearchResult(
+            provider="groq",
+            model=self.model,
+            structured=structured,
+            citations=citations,
+            raw_text=raw_text,
+        )
+
+    def resolve_unknown_university(
+        self, query: str, country_hint: str
+    ) -> list[UniversityCandidate]:
+        prompt = (
+            f"Find up to 5 real universities anywhere in the world matching '{query}' "
+            f"(optional country hint: '{country_hint or 'worldwide'}'). "
+            "Do NOT require exact spelling: handle typos, misspellings, phonetic variants, "
+            "and short names/abbreviations (e.g., 'standford' -> Stanford, 'oxfrod' -> Oxford). "
+            'Return ONLY JSON: {"candidates": [{"canonical_name": "...", '
+            '"short_name": "...", "country": "...", "official_domain": "..."}]}'
+        )
+        alt = "openai/gpt-oss-120b" if self.model == "openai/gpt-oss-20b" else "openai/gpt-oss-20b"
+        groq_tools = cast(list[ChatCompletionToolUnionParam], [{"type": "browser_search"}])
+        last_exc: Exception | None = None
+        for m in (self.model, alt):
+            try:
+                response = self.client.chat.completions.create(
+                    model=m,
+                    messages=[{"role": "user", "content": prompt}],
+                    tools=groq_tools,
+                    max_completion_tokens=600,
+                )
+                raw_text = response.choices[0].message.content or "{}"
+                data = _extract_json_object(raw_text)
+                return [UniversityCandidate.model_validate(c) for c in data.get("candidates", [])]
+            except Exception as exc:
+                last_exc = exc
+                if "429" in str(exc) or "rate_limit" in str(exc).lower():
+                    continue
+                raise
+        if last_exc:
+            raise last_exc
+        return []
+
+
 def get_ai_adapter() -> tuple[AIProviderAdapter, str, str]:
     settings = get_settings()
     provider = settings.ai_provider.strip().lower()
+    if provider == "groq":
+        if not settings.groq_api_key:
+            raise ValueError("GROQ_API_KEY is not configured on the backend")
+        return (
+            GroqResearchAdapter(settings.groq_api_key, settings.groq_model),
+            "groq",
+            settings.groq_model,
+        )
     if provider == "gemini":
         if not settings.gemini_api_key:
             raise ValueError("GEMINI_API_KEY is not configured on the backend")

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
 
     # Database (SQLite local, Supabase PostgreSQL in production)
     database_url: str = "sqlite:///./tracker.db"
+    db_schema: str = "unitracker"
 
     # Supabase Storage (for uploaded/exported files)
     supabase_url: str = ""
@@ -49,7 +50,9 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
     ai_rate_limit_per_hour: int = 20
     ai_cache_ttl_hours: int = 24
 
