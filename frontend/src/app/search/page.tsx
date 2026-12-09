@@ -95,9 +95,46 @@ export default function UniversitySearchPage() {
   const [preview, setPreview] = useState<AddToTrackerResponse | null>(null);
   const [addingTracker, setAddingTracker] = useState(false);
   const [internalLeadDays, setInternalLeadDays] = useState(14);
-  const [confirmEstimated, setConfirmEstimated] = useState(false);
+  const [confirmEstimated, setConfirmEstimated] = useState(true);
+  const [autoCreateTracker, setAutoCreateTracker] = useState(true);
   const [comparisons, setComparisons] = useState<SavedComparison[]>([]);
   const [showCompare, setShowCompare] = useState(false);
+  const [verifiedOverrides, setVerifiedOverrides] = useState<Record<string, "Verified" | "Not verified">>({});
+  const [manualEntries, setManualEntries] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("unitracker_verified_overrides");
+      if (raw) setVerifiedOverrides(JSON.parse(raw));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  function toggleVerified(key: string, current: "Verified" | "Not verified") {
+    const nextVal: "Verified" | "Not verified" = current === "Verified" ? "Not verified" : "Verified";
+    setVerifiedOverrides((prev) => {
+      const updated = { ...prev, [key]: nextVal };
+      try {
+        localStorage.setItem("unitracker_verified_overrides", JSON.stringify(updated));
+      } catch {
+        // ignore
+      }
+      return updated;
+    });
+  }
+
+  function applyManualValue(secKey: SearchSectionName, idx: number, newVal: string) {
+    if (!newVal.trim()) return;
+    setSectionStates((prev) => {
+      const st = prev[secKey];
+      if (st.status !== "done" || !st.data) return prev;
+      const updatedItems = st.data.items.map((it, i) =>
+        i === idx ? { ...it, value: newVal.trim(), status: "Unofficial" as const } : it
+      );
+      return { ...prev, [secKey]: { ...st, data: { ...st.data, items: updatedItems } } };
+    });
+  }
 
   useEffect(() => {
     if (!activeStudent) return;
@@ -141,8 +178,8 @@ export default function UniversitySearchPage() {
     uni: UniversityCandidate,
     sec: SearchSectionName,
     refresh = false
-  ) {
-    if (!activeStudent) return;
+  ): Promise<SearchSectionResponse | null> {
+    if (!activeStudent) return null;
     setSectionStates((prev) => ({ ...prev, [sec]: { status: "loading" } }));
     try {
       const data = await aiApi.searchSection(activeStudent.id, {
@@ -160,22 +197,59 @@ export default function UniversitySearchPage() {
         refresh,
       });
       setSectionStates((prev) => ({ ...prev, [sec]: { status: "done", data } }));
+      return data;
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Section failed";
       setSectionStates((prev) => ({ ...prev, [sec]: { status: "error", error: msg } }));
+      return null;
     }
   }
 
   async function handleGetFullDetails(refresh = false) {
-    if (!selectedUni) return;
+    if (!selectedUni || !activeStudent) return;
     setError(null);
     setPreview(null);
-    // Run 2 sections at a time to stay well within free-tier TPM/TPD limits
-    for (let i = 0; i < SECTIONS.length; i += 2) {
-      const batch = SECTIONS.slice(i, i + 2);
-      await Promise.allSettled(
-        batch.map((s) => runSingleSection(selectedUni, s.key, refresh))
-      );
+    const loadingStates = {} as Record<SearchSectionName, SectionState>;
+    for (const s of SECTIONS) {
+      loadingStates[s.key] = { status: "loading" };
+    }
+    setSectionStates(loadingStates);
+
+    try {
+      const res = await aiApi.searchAll(activeStudent.id, {
+        canonical_name: selectedUni.canonical_name,
+        short_name: selectedUni.short_name,
+        country: selectedUni.country,
+        official_domain: selectedUni.official_domain,
+        course: course.trim() || activeStudent.target_course || "General",
+        degree_level: degreeLevel,
+        intake,
+        citizenship,
+        curriculum,
+        grades_summary: gradesSummary,
+        refresh,
+      });
+
+      const doneStates = {} as Record<SearchSectionName, SectionState>;
+      for (const s of SECTIONS) {
+        const secData = res.sections[s.key];
+        doneStates[s.key] = secData
+          ? { status: "done", data: secData }
+          : { status: "error", error: "Section missing in response" };
+      }
+      setSectionStates(doneStates);
+
+      if (autoCreateTracker && Object.keys(res.sections).length > 0) {
+        await submitToTracker(false, res.sections);
+      }
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Full report failed";
+      setError(msg);
+      const errorStates = {} as Record<SearchSectionName, SectionState>;
+      for (const s of SECTIONS) {
+        errorStates[s.key] = { status: "error", error: msg };
+      }
+      setSectionStates(errorStates);
     }
   }
 
@@ -194,19 +268,29 @@ export default function UniversitySearchPage() {
     return null;
   }
 
-  async function handleAddToTracker(previewOnly: boolean) {
+  async function submitToTracker(
+    previewOnly: boolean,
+    overrideSections?: Partial<Record<SearchSectionName, SearchSectionResponse>>
+  ) {
     if (!activeStudent || !selectedUni) return;
     setAddingTracker(true);
     setError(null);
     try {
+      const dlSec = overrideSections?.deadlines ?? sectionStates.deadlines.data;
+      const schSec = overrideSections?.scholarships ?? sectionStates.scholarships.data;
+      const howSec = overrideSections?.how_to_apply ?? sectionStates.how_to_apply.data;
+
       const allDeadlines = [
-        ...(sectionStates.deadlines.data?.items || []),
-        ...(sectionStates.scholarships.data?.items || []),
+        ...(dlSec?.items || []),
+        ...(schSec?.items || []),
       ]
-        .filter((d) => Boolean(d.due_date))
+        .filter((d) => Boolean(d.due_date || d.official_date || d.expected_date))
         .map((d) => ({
           label: d.label,
-          due_date: d.due_date,
+          due_date: d.due_date || d.official_date || d.expected_date,
+          official_date: d.official_date,
+          expected_date: d.expected_date,
+          source_tag: d.source_tag,
           due_time: d.due_time,
           source_timezone: d.source_timezone,
           verification_status: d.verification_status,
@@ -214,13 +298,18 @@ export default function UniversitySearchPage() {
           estimate_basis: d.estimate_basis,
           cycle_group: d.cycle_group,
         }));
-      const tasks = (sectionStates.how_to_apply.data?.items || [])
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const tasks = (howSec?.items || [])
         .slice(0, 8)
-        .map((t) => ({
-          title: `${selectedUni.short_name || selectedUni.canonical_name}: ${t.label}`,
-          detail: t.value,
-          due_date: t.due_date,
-        }));
+        .map((t) => {
+          const candidateDate = t.due_date || t.official_date || t.expected_date;
+          const futureDate = candidateDate && candidateDate >= todayIso ? candidateDate : null;
+          return {
+            title: `${selectedUni.short_name || selectedUni.canonical_name}: ${t.label}`,
+            detail: t.value,
+            due_date: futureDate,
+          };
+        });
 
       const res = await aiApi.addToTracker(activeStudent.id, {
         canonical_name: selectedUni.canonical_name,
@@ -233,6 +322,8 @@ export default function UniversitySearchPage() {
         tasks,
         internal_lead_days: internalLeadDays,
         confirm_estimated: confirmEstimated,
+        generate_full_milestones: true,
+        owner_code: user?.role === "Parent" ? "F" : user?.role === "Counselor" ? "C" : "S",
         preview_only: previewOnly,
       });
       setPreview(res);
@@ -241,6 +332,10 @@ export default function UniversitySearchPage() {
     } finally {
       setAddingTracker(false);
     }
+  }
+
+  async function handleAddToTracker(previewOnly: boolean) {
+    await submitToTracker(previewOnly);
   }
 
   function handleSaveCompare() {
@@ -472,6 +567,15 @@ export default function UniversitySearchPage() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 border border-[#000000] bg-[#FFFFFF] px-2.5 py-2 text-xs font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoCreateTracker}
+                  onChange={(e) => setAutoCreateTracker(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-[#000000]"
+                />
+                <span>Auto-prepare tracker</span>
+              </label>
               <button
                 type="button"
                 onClick={() => handleGetFullDetails(false)}
@@ -611,8 +715,89 @@ export default function UniversitySearchPage() {
                 </div>
               </div>
             </div>
+            {(() => {
+              const costLabels = (sectionStates.cost.data?.items || []).map((i) => i.label.toLowerCase());
+              const expectedComponents = ["tuition", "fees", "housing", "food", "insurance", "books", "travel"];
+              const missingComps = expectedComponents.filter(
+                (comp) => !costLabels.some((lbl) => lbl.includes(comp))
+              );
+              return missingComps.length > 0 ? (
+                <div className="text-xs mt-2 pt-2 border-t border-[#000000]">
+                  Missing cost components: <strong>{missingComps.join(", ")}</strong>
+                </div>
+              ) : null;
+            })()}
           </div>
         )}
+
+        {/* Missing Information Checklist */}
+        {selectedUni && anyDone && (() => {
+          const missingList: { secKey: SearchSectionName; secTitle: string; idx: number; label: string; checkUrl: string }[] = [];
+          for (const s of SECTIONS) {
+            const st = sectionStates[s.key];
+            if (st.status === "done" && st.data) {
+              st.data.items.forEach((it, idx) => {
+                if (it.value.trim().toLowerCase() === "not found" || it.status === "Not found") {
+                  missingList.push({
+                    secKey: s.key,
+                    secTitle: s.title,
+                    idx,
+                    label: it.label,
+                    checkUrl: it.official_page_to_check || it.source_url,
+                  });
+                }
+              });
+            }
+          }
+          if (missingList.length === 0) return null;
+          return (
+            <div className="border-2 border-[#000000] p-4 bg-[#FFFFFF] space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-sm">Missing Information Checklist ({missingList.length})</h2>
+              </div>
+              <div className="space-y-2 text-xs">
+                {missingList.map((m) => {
+                  const mKey = `${m.secKey}:${m.idx}`;
+                  return (
+                    <div key={mKey} className="border border-[#000000] p-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <strong>[{m.secTitle}] {m.label}</strong>
+                        {m.checkUrl && (
+                          <a href={m.checkUrl} target="_blank" rel="noreferrer" className="ml-2 underline">
+                            Check official page
+                          </a>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          placeholder="Enter manually…"
+                          value={manualEntries[mKey] || ""}
+                          onChange={(e) => setManualEntries((p) => ({ ...p, [mKey]: e.target.value }))}
+                          className="border border-[#000000] px-2 py-1 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => applyManualValue(m.secKey, m.idx, manualEntries[mKey] || "")}
+                          className="border border-[#000000] bg-[#C9A227] px-2 py-1 font-bold cursor-pointer"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => runSingleSection(selectedUni, m.secKey, true)}
+                          className="border border-[#000000] bg-[#FFFFFF] px-2 py-1 font-bold cursor-pointer"
+                        >
+                          Find via AI
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Live Progress & 8 Report Sections */}
         {selectedUni && (
@@ -645,7 +830,7 @@ export default function UniversitySearchPage() {
                 <div key={s.key} className="border-2 border-[#000000] bg-[#FFFFFF]">
                   <div className="border-b-2 border-[#000000] px-4 py-2.5 bg-[#C9A227] flex items-center justify-between">
                     <h2 className="font-bold text-base">{s.title}</h2>
-                    {st.status === "error" && (
+                    {(st.status === "error" || st.status === "done") && (
                       <button
                         type="button"
                         onClick={() => runSingleSection(selectedUni, s.key, true)}
@@ -657,26 +842,68 @@ export default function UniversitySearchPage() {
                   </div>
                   <div className="p-4">
                     {st.status === "loading" && <p className="text-sm font-bold">Searching official sources…</p>}
-                    {st.status === "error" && <p className="text-sm font-bold">{st.error}</p>}
+                    {st.status === "error" && (
+                      <p className="text-sm font-bold">
+                        {st.error || "Section search failed. Click Retry Section to try again."}
+                      </p>
+                    )}
                     {st.status === "done" && st.data && (
                       <div className="space-y-2">
                         {st.data.summary_note && (
                           <p className="text-xs font-semibold pb-1">{st.data.summary_note}</p>
                         )}
+                        {st.data.items.length === 0 ? (
+                          <p className="text-xs font-semibold">
+                            No details returned for {s.title}. Click <strong>Retry Section</strong> above to search this section directly.
+                          </p>
+                        ) : null}
                         {st.data.items.map((item, idx) => (
                           <div key={idx} className="border border-[#000000] p-3 text-sm space-y-1">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="font-bold">{item.label}</span>
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                {item.source_tag && (
+                                  <span className="border border-[#000000] bg-[#C9A227] px-1.5 py-0.5 text-xs font-bold">
+                                    {item.source_tag}
+                                  </span>
+                                )}
                                 {item.academic_year && (
                                   <span className="border border-[#000000] px-1.5 py-0.5 text-xs font-semibold">
                                     {item.academic_year}
                                   </span>
                                 )}
-                                <StatusBadge status={item.verification_status} />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const vKey = `${selectedUni.canonical_name}:${s.key}:${item.label}`;
+                                    const cur = verifiedOverrides[vKey] || item.verification_status;
+                                    toggleVerified(vKey, cur);
+                                  }}
+                                  className="cursor-pointer"
+                                  title="Click to toggle Verified status"
+                                >
+                                  <StatusBadge
+                                    status={
+                                      verifiedOverrides[`${selectedUni.canonical_name}:${s.key}:${item.label}`] ||
+                                      item.verification_status
+                                    }
+                                  />
+                                </button>
                               </div>
                             </div>
                             <div className="font-semibold">{item.value}</div>
+                            {(item.official_date || item.expected_date || item.due_date) && (
+                              <div className="grid grid-cols-2 gap-2 border border-[#000000] p-2 text-xs bg-[#FFFFFF]">
+                                <div>
+                                  <strong>Official Date:</strong>{" "}
+                                  {item.official_date || (!item.is_estimated ? item.due_date : null) || "—"}
+                                </div>
+                                <div>
+                                  <strong>Expected Date:</strong>{" "}
+                                  {item.expected_date || (item.is_estimated ? item.due_date : null) || "—"}
+                                </div>
+                              </div>
+                            )}
                             {item.is_estimated && (
                               <div className="border border-[#000000] bg-[#C9A227] px-2 py-1 text-xs font-bold">
                                 Estimated, not official

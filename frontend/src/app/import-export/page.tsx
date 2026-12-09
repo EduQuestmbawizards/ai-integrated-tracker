@@ -184,11 +184,42 @@ export default function ImportExportPage() {
             )}
 
             {preview.errors.length > 0 && (
-              <div className="border-2 border-[#000000] bg-[#000000] text-[#FFFFFF] p-4 space-y-1 text-xs">
-                <div className="font-bold text-sm">Validation Errors ({preview.errors.length})</div>
-                {preview.errors.map((err, i) => (
-                  <div key={i}>• {err}</div>
-                ))}
+              <div className="border-2 border-[#000000] bg-[#000000] text-[#FFFFFF] p-4 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-bold text-sm">Validation Errors ({preview.errors.length})</div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blob = new Blob([preview.errors.join("\n")], { type: "text/plain" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = "unitracker-import-errors.txt";
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="inline-flex items-center gap-1 border border-[#FFFFFF] px-2.5 py-1 font-bold cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download error report
+                  </button>
+                </div>
+                {(() => {
+                  const grouped: Record<string, string[]> = {};
+                  for (const err of preview.errors) {
+                    const sheet = err.split(" row ")[0] || "General";
+                    if (!grouped[sheet]) grouped[sheet] = [];
+                    grouped[sheet].push(err);
+                  }
+                  return Object.entries(grouped).map(([sheet, errs]) => (
+                    <div key={sheet} className="border-t border-[#FFFFFF] pt-1.5 space-y-0.5">
+                      <div className="font-bold">{sheet} ({errs.length})</div>
+                      {errs.slice(0, 10).map((e, i) => (
+                        <div key={i}>• {e}</div>
+                      ))}
+                      {errs.length > 10 && <div>… and {errs.length - 10} more</div>}
+                    </div>
+                  ));
+                })()}
               </div>
             )}
 

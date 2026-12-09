@@ -133,6 +133,10 @@ class Milestone(Base):
     student_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("student_profiles.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    college_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("colleges.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    cycle: Mapped[str] = mapped_column(String(32), nullable=False, default="target")
     code: Mapped[str] = mapped_column(String(32), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     phase: Mapped[str] = mapped_column(String(128), nullable=False, default="")
@@ -155,6 +159,14 @@ class Task(Base):
     student_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("student_profiles.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    college_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("colleges.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    milestone_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("milestones.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    cycle: Mapped[str] = mapped_column(String(32), nullable=False, default="target")
+    is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     number: Mapped[str] = mapped_column(String(32), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     sub_tasks: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
@@ -224,6 +236,11 @@ class Deadline(Base):
     school_name: Mapped[str] = mapped_column(String(255), nullable=False)
     item: Mapped[str] = mapped_column(String(255), nullable=False)
     due_date: Mapped[date] = mapped_column(Date, nullable=False)
+    official_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    expected_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    source_tag: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="Official"
+    )
     # Optional time (HH:MM) and optional IANA timezone (e.g. America/Los_Angeles)
     due_time: Mapped[str | None] = mapped_column(String(16), nullable=True)
     source_timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -232,6 +249,9 @@ class Deadline(Base):
     is_estimated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     estimate_basis: Mapped[str] = mapped_column(Text, nullable=False, default="")
     cycle_group: Mapped[str] = mapped_column(String(32), nullable=False, default="current")
+    cycle: Mapped[str] = mapped_column(String(32), nullable=False, default="target")
+    source_title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     submission_status: Mapped[str] = mapped_column(String(32), nullable=False, default="Not yet")
     confirmation_notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     reminders_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -297,6 +317,8 @@ class AIResearchRun(Base):
     query_payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     raw_response: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="PendingApproval")
+    tokens_used: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sources: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     created_by_user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )

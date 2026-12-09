@@ -85,6 +85,8 @@ export interface InviteCreateResponse {
 export interface Milestone {
   id: string;
   student_id: string;
+  college_id?: string | null;
+  cycle?: "previous" | "target";
   code: string;
   name: string;
   phase: string;
@@ -102,6 +104,10 @@ export interface Milestone {
 export interface TaskItem {
   id: string;
   student_id: string;
+  college_id?: string | null;
+  milestone_id?: string | null;
+  cycle?: "previous" | "target";
+  is_archived?: boolean;
   number: string;
   title: string;
   sub_tasks: string[];
@@ -126,6 +132,9 @@ export interface DeadlineItem {
   school_name: string;
   item: string;
   due_date: string;
+  official_date: string | null;
+  expected_date: string | null;
+  source_tag: string;
   due_time: string | null;
   source_timezone: string | null;
   deadline_type: DeadlineType;
@@ -133,6 +142,9 @@ export interface DeadlineItem {
   is_estimated: boolean;
   estimate_basis: string;
   cycle_group: CycleGroupType;
+  cycle?: "previous" | "target";
+  source_title?: string;
+  confidence?: number | null;
   submission_status: SubmissionStatus;
   confirmation_notes: string;
   reminders_enabled: boolean;
@@ -326,12 +338,19 @@ export type SearchSectionName =
 export interface SearchReportItem {
   label: string;
   value: string;
+  status?: "Official" | "Expected" | "Unofficial" | "Not found";
   source_url: string;
+  source_title?: string;
   official_page_to_check: string;
   academic_year: string;
   last_checked_at: string;
   verification_status: "Verified" | "Not verified";
+  cycle?: "previous" | "target";
+  confidence?: number | null;
   due_date: string | null;
+  official_date: string | null;
+  expected_date: string | null;
+  source_tag: string;
   due_time: string | null;
   source_timezone: string | null;
   ist_datetime: string | null;
@@ -354,6 +373,12 @@ export interface SearchSectionResponse {
   summary_note: string;
 }
 
+export interface SearchAllResponse {
+  provider: string;
+  model: string;
+  sections: Record<SearchSectionName, SearchSectionResponse>;
+}
+
 export interface AddToTrackerPreviewItem {
   kind: "college" | "milestone" | "deadline" | "task";
   title: string;
@@ -369,4 +394,16 @@ export interface AddToTrackerResponse {
   created_deadlines: number;
   created_tasks: number;
   skipped_duplicates: number;
+}
+
+export interface AICallLogItem {
+  id: string;
+  provider: string;
+  model: string;
+  college_name: string;
+  section: string;
+  status: string;
+  tokens_used: number | null;
+  sources: string[];
+  created_at: string;
 }

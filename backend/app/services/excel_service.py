@@ -364,6 +364,74 @@ def export_student_workbook(student: StudentProfile, db: Session) -> bytes:
     return buf.getvalue()
 
 
+SHEET_EXPECTED_HEADERS: dict[str, list[str]] = {
+    "Dashboard": ["Metric", "Value"],
+    "Milestones": [
+        "ID", "Name", "Phase", "Gate", "Target Date",
+        "Pass Criteria", "Owner", "Status", "Actual Date", "Notes",
+    ],
+    "Tasks (WBS)": [
+        "Number", "Task", "Sub-Tasks", "Owner", "Start", "Due",
+        "Dependencies", "Effort Hours", "Status", "% Complete", "Notes",
+    ],
+    "Deadlines": [
+        "School", "Item", "Due Date", "Due Time", "Source Time Zone",
+        "Type", "Verified", "Submission Status", "Confirmation Notes",
+    ],
+    "Colleges": [
+        "College", "Short Name", "Country", "Official Domain", "Program",
+        "Category", "Round", "Deadline", "Application", "Decision",
+        "Cost", "Merit", "Need Grant", "Notes",
+    ],
+    "A-Level Grades": [
+        "Subject", "Board", "Level", "Earlier Result", "Predicted", "Mock", "Final", "Notes",
+    ],
+    "Weekly Review": [
+        "Week", "Week Start Date", "Deadlines Checked", "Portfolio vs Gate",
+        "Essays", "School Report / Recs", "Aid / Documents", "Portals",
+        "Studies & Wellbeing", "Decision", "Next Action Owner",
+    ],
+}
+
+FORMULA_ONLY_HEADERS = {
+    "days left",
+    "net price",
+    "within target",
+    "change vs predicted",
+}
+
+HEADER_ALIASES: dict[str, str] = {
+    "code": "ID",
+    "milestone": "Name",
+    "wbs": "Number",
+    "wbs #": "Number",
+    "title": "Task",
+    "university": "College",
+    "status": "Status",
+}
+
+
+def _is_example_or_blank_row(row_vals: tuple[Any, ...], mapped_headers: dict[int, str]) -> bool:
+    non_formula_vals: list[str] = []
+    for idx, hdr in mapped_headers.items():
+        if hdr.lower() in FORMULA_ONLY_HEADERS:
+            continue
+        raw = row_vals[idx] if idx < len(row_vals) else None
+        if raw is None:
+            continue
+        s = str(raw).strip()
+        if not s or s.startswith("="):
+            continue
+        non_formula_vals.append(s)
+
+    if not non_formula_vals:
+        return True
+    first = non_formula_vals[0].lower()
+    if first.startswith(("example", "e.g.", "instruction", "sample", "enter ", "note:")):
+        return True
+    return False
+
+
 def _sheet_rows(wb: Workbook, name: str) -> list[dict[str, Any]]:
     if name not in wb.sheetnames:
         return []
@@ -371,13 +439,41 @@ def _sheet_rows(wb: Workbook, name: str) -> list[dict[str, Any]]:
     rows = list(ws.iter_rows(values_only=True))
     if not rows:
         return []
-    headers = [str(h or "").strip() for h in rows[0]]
-    out: list[dict[str, Any]] = []
-    for row_idx, r in enumerate(rows[1:], start=2):
-        if all(v is None or str(v).strip() == "" for v in r):
+
+    expected = SHEET_EXPECTED_HEADERS.get(name, [])
+    expected_lower = {h.lower(): h for h in expected}
+    expected_lower.update(HEADER_ALIASES)
+
+    # Locate the header row dynamically within the first 10 rows
+    header_row_idx = 0
+    best_hits = -1
+    for i, r in enumerate(rows[:10]):
+        hits = sum(
+            1
+            for cell in r
+            if cell is not None and str(cell).strip().lower() in expected_lower
+        )
+        if hits > best_hits:
+            best_hits = hits
+            header_row_idx = i
+
+    raw_headers = [str(h or "").strip() for h in rows[header_row_idx]]
+    mapped_headers: dict[int, str] = {}
+    for i, h in enumerate(raw_headers):
+        if not h:
             continue
-        item = {headers[i]: (r[i] if i < len(r) else None) for i in range(len(headers)) if headers[i]}
-        item["_row"] = row_idx
+        canon = expected_lower.get(h.lower(), h)
+        mapped_headers[i] = canon
+
+    out: list[dict[str, Any]] = []
+    for offset, r in enumerate(rows[header_row_idx + 1 :], start=header_row_idx + 2):
+        if _is_example_or_blank_row(r, mapped_headers):
+            continue
+        item = {
+            hdr: (r[i] if i < len(r) else None)
+            for i, hdr in mapped_headers.items()
+        }
+        item["_row"] = offset
         out.append(item)
     return out
 

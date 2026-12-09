@@ -480,6 +480,7 @@ export default function CollegesPage() {
                 <th className="p-3 font-bold">Program</th>
                 <th className="p-3 font-bold">Category</th>
                 <th className="p-3 font-bold">Round</th>
+                <th className="p-3 font-bold">Deadline</th>
                 <th className="p-3 font-bold">App</th>
                 {anyFafsa && <th className="p-3 font-bold">FAFSA</th>}
                 {anyCss && <th className="p-3 font-bold">CSS</th>}
@@ -509,6 +510,7 @@ export default function CollegesPage() {
                     <td className="p-3">{c.program || "—"}</td>
                     <td className="p-3 font-semibold">{c.category}</td>
                     <td className="p-3">{c.round}</td>
+                    <td className="p-3 whitespace-nowrap font-semibold">{c.deadline_date || "—"}</td>
                     <td className="p-3"><StatusBadge status={c.application_status} /></td>
                     {anyFafsa && <td className="p-3">{c.show_fafsa ? c.fafsa_status : "N/A"}</td>}
                     {anyCss && <td className="p-3">{c.show_css ? c.css_status : "N/A"}</td>}

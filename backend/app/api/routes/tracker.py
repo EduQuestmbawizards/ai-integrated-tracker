@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -54,6 +55,21 @@ from app.services.calculations import (
 router = APIRouter(prefix="/api/students/{student_id}", tags=["tracker"])
 
 
+STATUS_PERCENT_MAP: dict[str, int] = {
+    "Not started": 0,
+    "In progress": 50,
+    "Blocked": 25,
+    "Done": 100,
+    "Dropped": 0,
+    "Closed for this cycle": 0,
+}
+
+
+def natural_wbs_sort_key(number: str) -> tuple:
+    parts = re.split(r"(\d+)", (number or "").strip())
+    return tuple((0, int(p)) if p.isdigit() else (1, p.lower()) for p in parts if p)
+
+
 def _serialize_milestone(m: Milestone) -> MilestoneResponse:
     r = MilestoneResponse.model_validate(m)
     r.days_left = compute_days_left(m.target_date)
@@ -68,16 +84,23 @@ def _serialize_task(t: Task) -> TaskResponse:
 
 def _serialize_deadline(d: Deadline) -> DeadlineResponse:
     r = DeadlineResponse.model_validate(d)
+    is_prev = d.cycle == "previous" or d.cycle_group == "passed"
     ist_str, is_overdue, days_left = compute_deadline_timing(
         d.due_date, d.due_time, d.source_timezone
     )
     r.ist_datetime = ist_str
-    r.is_overdue = is_overdue
-    r.days_left = days_left
-    if d.reminders_enabled and d.submission_status == "Not yet":
-        r.active_reminder_days = [t for t in (30, 14, 7, 2) if 0 <= days_left <= t]
-    else:
+    if is_prev:
+        # Never show previous-cycle dates as Overdue or compute negative days left
+        r.is_overdue = False
+        r.days_left = 0
         r.active_reminder_days = []
+    else:
+        r.is_overdue = is_overdue
+        r.days_left = days_left
+        if d.reminders_enabled and d.submission_status == "Not yet":
+            r.active_reminder_days = [t for t in (30, 14, 7, 3, 1) if 0 <= days_left <= t]
+        else:
+            r.active_reminder_days = []
     return r
 
 
@@ -131,8 +154,14 @@ def get_dashboard(
         if m.status != "Done" and m.target_date and 0 <= (m.target_date - today).days <= 14
     )
 
-    # Tasks stats (exclude Dropped and Closed for this cycle)
-    t_active = [t for t in tasks if t.status not in ("Dropped", "Closed for this cycle")]
+    # Tasks stats (exclude Dropped, Closed for this cycle, and archived previous-cycle tasks)
+    t_active = [
+        t
+        for t in tasks
+        if not t.is_archived
+        and t.cycle != "previous"
+        and t.status not in ("Dropped", "Closed for this cycle")
+    ]
     t_done = sum(1 for t in t_active if t.status == "Done")
     t_in_prog = sum(1 for t in t_active if t.status == "In progress")
     t_not_started = sum(1 for t in t_active if t.status == "Not started")
@@ -146,9 +175,13 @@ def get_dashboard(
         if t.status != "Done" and t.due_date and 0 <= (t.due_date - today).days <= 14
     )
 
-    # Deadlines stats (exclude N/A)
+    # Deadlines stats (exclude N/A and previous-cycle records from Overdue)
     now_utc = datetime.now(timezone.utc)
-    d_active = [d for d in deadlines if d.submission_status != "N/A"]
+    d_active = [
+        d
+        for d in deadlines
+        if d.submission_status != "N/A" and d.cycle != "previous" and d.cycle_group != "passed"
+    ]
     d_done = sum(1 for d in d_active if d.submission_status in ("Submitted", "Confirmed"))
     d_not_started = sum(1 for d in d_active if d.submission_status == "Not yet")
     d_overdue = 0
@@ -335,10 +368,12 @@ def list_tasks(
     ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.READ_ALL)),
 ) -> list[TaskResponse]:
     student, _, _ = ctx
-    rows = db.scalars(
-        select(Task).where(Task.student_id == student.id).order_by(Task.sort_order, Task.number)
-    ).all()
-    return [_serialize_task(t) for t in rows]
+    rows = db.scalars(select(Task).where(Task.student_id == student.id)).all()
+    rows_sorted = sorted(
+        rows,
+        key=lambda t: (t.college_id or "", t.sort_order, natural_wbs_sort_key(t.number)),
+    )
+    return [_serialize_task(t) for t in rows_sorted]
 
 
 @router.post("/tasks", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
@@ -370,7 +405,10 @@ def update_task(
     t = db.get(Task, task_id)
     if not t or t.student_id != student.id:
         raise HTTPException(status_code=404, detail="Task not found")
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    if "status" in data and "percent_complete" not in data:
+        data["percent_complete"] = STATUS_PERCENT_MAP.get(data["status"], t.percent_complete)
+    for k, v in data.items():
         setattr(t, k, v)
     db.commit()
     db.refresh(t)

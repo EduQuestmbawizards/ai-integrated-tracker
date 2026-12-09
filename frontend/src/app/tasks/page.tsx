@@ -29,6 +29,12 @@ export default function TasksPage() {
   const [dueDate, setDueDate] = useState("");
   const [effortHours, setEffortHours] = useState("");
   const [dependencies, setDependencies] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setOwnerCode(user.role === "Parent" ? "F" : user.role === "Counselor" ? "C" : "S");
+  }, [user]);
 
   const load = useCallback(async () => {
     if (!activeStudent) return;
@@ -110,9 +116,20 @@ export default function TasksPage() {
       <div className="space-y-6">
         <div className="flex items-center justify-between border-b-2 border-[#000000] pb-3">
           <h1 className="text-2xl font-bold">Tasks (WBS)</h1>
-          <span className="text-sm font-bold border border-[#000000] px-2.5 py-1 bg-[#C9A227]">
-            {items.length} tasks
-          </span>
+          <div className="flex items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs font-bold border border-[#000000] px-2.5 py-1 bg-[#FFFFFF] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showArchived}
+                onChange={(e) => setShowArchived(e.target.checked)}
+                className="w-3.5 h-3.5 accent-[#000000]"
+              />
+              Show archived
+            </label>
+            <span className="text-sm font-bold border border-[#000000] px-2.5 py-1 bg-[#C9A227]">
+              {items.filter((t) => showArchived || (!t.is_archived && t.cycle !== "previous" && t.status !== "Closed for this cycle")).length} tasks
+            </span>
+          </div>
         </div>
 
         {error && (
@@ -139,13 +156,17 @@ export default function TasksPage() {
             onChange={(e) => setTitle(e.target.value)}
             className="sm:col-span-2 border-2 border-[#000000] px-2.5 py-1.5 text-sm"
           />
-          <input
-            type="text"
-            placeholder="Owner (S/F/M/C)"
+          <select
+            aria-label="Owner"
             value={ownerCode}
             onChange={(e) => setOwnerCode(e.target.value)}
-            className="border-2 border-[#000000] px-2.5 py-1.5 text-sm"
-          />
+            className="border-2 border-[#000000] bg-[#FFFFFF] px-2.5 py-1.5 text-sm font-semibold"
+          >
+            <option value="S">Student (S) · {user.full_name}</option>
+            <option value="F">Parent - Father (F)</option>
+            <option value="M">Parent - Mother (M)</option>
+            <option value="C">Counselor (C)</option>
+          </select>
           <input
             type="date"
             value={dueDate}
@@ -203,7 +224,9 @@ export default function TasksPage() {
                   <td colSpan={10} className="p-6 text-center">No tasks yet. Add one above.</td>
                 </tr>
               ) : (
-                items.map((t) => (
+                items
+                  .filter((t) => showArchived || (!t.is_archived && t.cycle !== "previous" && t.status !== "Closed for this cycle"))
+                  .map((t) => (
                   <tr key={t.id} className="border-b border-[#000000]">
                     <td className="p-3 font-bold">{t.number}</td>
                     <td className="p-3 font-semibold">{t.title}</td>
@@ -221,7 +244,7 @@ export default function TasksPage() {
                       />
                     </td>
                     <td className="p-3 whitespace-nowrap font-semibold">
-                      {t.official_deadline || "—"}
+                      {t.official_deadline || (t.target_label === "Expected target" ? "Expected (TBD)" : "—")}
                     </td>
                     <td className="p-3 font-bold">{t.days_left !== null ? t.days_left : "—"}</td>
                     <td className="p-3">{t.dependencies || "—"}</td>

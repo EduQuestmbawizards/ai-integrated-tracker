@@ -17,6 +17,8 @@ GradeValue = Literal["", "A*", "A", "B", "C", "D", "E", "U"]
 
 # --- Milestones ---
 class MilestoneCreate(BaseModel):
+    college_id: str | None = None
+    cycle: str = Field(default="target", max_length=32)
     code: str = Field(min_length=1, max_length=32)
     name: str = Field(min_length=1, max_length=255)
     phase: str = Field(default="", max_length=128)
@@ -47,6 +49,8 @@ class MilestoneUpdate(BaseModel):
 class MilestoneResponse(BaseModel):
     id: str
     student_id: str
+    college_id: str | None = None
+    cycle: str = "target"
     code: str
     name: str
     phase: str
@@ -65,6 +69,10 @@ class MilestoneResponse(BaseModel):
 
 # --- Tasks ---
 class TaskCreate(BaseModel):
+    college_id: str | None = None
+    milestone_id: str | None = None
+    cycle: str = Field(default="target", max_length=32)
+    is_archived: bool = False
     number: str = Field(min_length=1, max_length=32)
     title: str = Field(min_length=1, max_length=255)
     sub_tasks: list[str] = Field(default_factory=list)
@@ -82,6 +90,10 @@ class TaskCreate(BaseModel):
 
 
 class TaskUpdate(BaseModel):
+    college_id: str | None = None
+    milestone_id: str | None = None
+    cycle: str | None = Field(default=None, max_length=32)
+    is_archived: bool | None = None
     number: str | None = Field(default=None, min_length=1, max_length=32)
     title: str | None = Field(default=None, min_length=1, max_length=255)
     sub_tasks: list[str] | None = None
@@ -101,6 +113,10 @@ class TaskUpdate(BaseModel):
 class TaskResponse(BaseModel):
     id: str
     student_id: str
+    college_id: str | None = None
+    milestone_id: str | None = None
+    cycle: str = "target"
+    is_archived: bool = False
     number: str
     title: str
     sub_tasks: list[str]
@@ -126,6 +142,9 @@ class DeadlineCreate(BaseModel):
     school_name: str = Field(min_length=1, max_length=255)
     item: str = Field(min_length=1, max_length=255)
     due_date: date
+    official_date: date | None = None
+    expected_date: date | None = None
+    source_tag: str = "Official"
     due_time: str | None = Field(default=None, max_length=16)
     source_timezone: str | None = Field(default=None, max_length=64)
     deadline_type: DeadlineType = "Official"
@@ -133,6 +152,9 @@ class DeadlineCreate(BaseModel):
     is_estimated: bool = False
     estimate_basis: str = ""
     cycle_group: CycleGroupType = "current"
+    cycle: Literal["previous", "target"] = "target"
+    source_title: str = ""
+    confidence: float | None = None
     submission_status: SubmissionStatusType = "Not yet"
     confirmation_notes: str = ""
     reminders_enabled: bool = True
@@ -143,6 +165,9 @@ class DeadlineUpdate(BaseModel):
     school_name: str | None = Field(default=None, min_length=1, max_length=255)
     item: str | None = Field(default=None, min_length=1, max_length=255)
     due_date: date | None = None
+    official_date: date | None = None
+    expected_date: date | None = None
+    source_tag: str | None = None
     due_time: str | None = Field(default=None, max_length=16)
     source_timezone: str | None = Field(default=None, max_length=64)
     deadline_type: DeadlineType | None = None
@@ -162,6 +187,9 @@ class DeadlineResponse(BaseModel):
     school_name: str
     item: str
     due_date: date
+    official_date: date | None = None
+    expected_date: date | None = None
+    source_tag: str = "Official"
     due_time: str | None
     source_timezone: str | None
     deadline_type: str
@@ -169,6 +197,9 @@ class DeadlineResponse(BaseModel):
     is_estimated: bool = False
     estimate_basis: str = ""
     cycle_group: str = "current"
+    cycle: str = "target"
+    source_title: str = ""
+    confidence: float | None = None
     submission_status: str
     confirmation_notes: str
     reminders_enabled: bool

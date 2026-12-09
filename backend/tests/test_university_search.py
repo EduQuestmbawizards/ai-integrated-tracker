@@ -207,6 +207,14 @@ def test_task_dates_internal_today_and_closed_cycle_and_estimated_rules(client: 
     assert est_dl["is_estimated"] is True
     assert est_dl["is_verified"] is False
     assert est_dl["reminders_enabled"] is False
+    assert est_dl["expected_date"] == next_est
+    assert est_dl["official_date"] is None
+    assert est_dl["source_tag"] == "Expected (Past Record)"
+
+    cur_dl = next(d for d in deadlines if d["cycle_group"] == "current")
+    assert cur_dl["official_date"] == near_official
+    assert cur_dl["expected_date"] is None
+    assert cur_dl["source_tag"] == "Official"
 
 
 def test_typo_resolver_requires_confirmation_even_with_one_candidate(client: TestClient):
@@ -240,6 +248,11 @@ def test_typo_resolver_requires_confirmation_even_with_one_candidate(client: Tes
     assert len(res_exact["candidates"]) == 1
     assert res_exact["exact_match"] is True
 
+    # Generic word 'college' must NOT falsely match Emerson/SCAD/Imperial for 'JAT college'
+    from app.services.university_resolver import resolve_university_candidates
+
+    assert resolve_university_candidates("JAT college") == []
+
 
 def test_verification_handles_human_dates_and_pdf_sources():
     # "November 1" matches ISO "2026-11-01"
@@ -264,3 +277,189 @@ def test_verification_handles_human_dates_and_pdf_sources():
         fetcher=lambda _u: "SCA Film Production Supplemental Deadline: December 1, 2026.",
     )
     assert status == "Verified"
+
+
+def test_passed_deadline_projects_future_expected_and_creates_milestones(client: TestClient):
+    from app.services.search_report_service import _parse_section_items
+
+    today = date.today()
+    past_d = (today - timedelta(days=131)).isoformat()
+    items = _parse_section_items(
+        raw_items=[
+            {
+                "label": "Admission Deadline",
+                "value": past_d,
+                "source_url": "https://bmu.ac.in/admissions",
+                "due_date": past_d,
+                "official_date": past_d,
+                "is_estimated": False,
+            }
+        ],
+        req_domain="bmu.ac.in",
+        sec_name="deadlines",
+        citations=["https://bmu.ac.in/admissions"],
+        now=datetime.now(timezone.utc),
+    )
+    assert any(it.cycle_group == "passed" for it in items)
+    next_items = [it for it in items if it.cycle_group == "next_cycle"]
+    assert len(next_items) == 1
+    assert next_items[0].is_estimated is True
+    assert next_items[0].expected_date is not None
+    assert date.fromisoformat(next_items[0].expected_date) >= today
+    assert next_items[0].official_date is None
+
+    # Now add to tracker with confirm_estimated=True and verify Milestones, Tasks, College get future date
+    r = client.post(
+        "/api/auth/register",
+        json={
+            "email": "bmu@example.com",
+            "password": "Password123!",
+            "full_name": "BMU User",
+            "role": "Student",
+        },
+    )
+    h = {"X-CSRF-Token": r.json()["csrf_token"]}
+    sid = client.post("/api/students", json={"full_name": "BMU User"}, headers=h).json()["id"]
+
+    res = client.post(
+        f"/api/students/{sid}/ai/search-report/add-to-tracker",
+        json={
+            "canonical_name": "Baba Mastnath University",
+            "short_name": "BMU",
+            "country": "India",
+            "official_domain": "bmu.ac.in",
+            "program": "BCom",
+            "deadlines": [it.model_dump(mode="json") for it in items],
+            "tasks": [{"title": "BMU: Submit application"}],
+            "internal_lead_days": 14,
+            "confirm_estimated": True,
+            "preview_only": False,
+        },
+        headers=h,
+    )
+    assert res.status_code == 200
+    assert res.json()["created_college"] is True
+    assert res.json()["created_milestones"] == 1
+    assert res.json()["created_tasks"] == 1
+
+    tasks = client.get(f"/api/students/{sid}/tasks", headers=h).json()
+    assert tasks[0]["target_label"] == "Expected target"
+    assert tasks[0]["status"] == "Not started"
+    assert date.fromisoformat(tasks[0]["due_date"]) >= today
+
+    milestones = client.get(f"/api/students/{sid}/milestones", headers=h).json()
+    assert len(milestones) == 1
+    assert date.fromisoformat(milestones[0]["target_date"]) >= today
+
+    colleges = client.get(f"/api/students/{sid}/colleges", headers=h).json()
+    assert date.fromisoformat(colleges[0]["deadline_date"]) >= today
+
+
+def test_cycle_rollover_weekday_and_mismatch_rejection():
+    from app.services.search_report_service import _next_future_cycle_date, validate_university_match
+
+    # 2026-08-01 is Saturday; +1 year is 2027-08-01 (Sunday) -> adjusted to Monday 2027-08-02
+    rolled = _next_future_cycle_date(date(2026, 8, 1), date(2026, 12, 9), adjust_weekday=True)
+    assert rolled.weekday() < 5
+    assert rolled == date(2027, 8, 2)
+
+    # Mismatch: MDU domain/name leaking while searching BMU
+    assert (
+        validate_university_match(
+            canonical_name="Baba Mastnath University",
+            short_name="BMU",
+            official_domain="bmu.ac.in",
+            items=[{"label": "MDU: Portal", "value": "Apply at mdu.ac.in", "source_url": "https://mdu.ac.in"}],
+            section="how_to_apply",
+        )
+        is False
+    )
+    assert (
+        validate_university_match(
+            canonical_name="Baba Mastnath University",
+            short_name="BMU",
+            official_domain="bmu.ac.in",
+            items=[{"label": "BMU: Portal", "value": "Apply at bmu.ac.in", "source_url": "https://bmu.ac.in"}],
+            section="how_to_apply",
+        )
+        is True
+    )
+
+
+def test_natural_wbs_sort_and_previous_cycle_never_overdue(client: TestClient):
+    from app.api.routes.tracker import natural_wbs_sort_key
+
+    nums = ["1.10", "1.2", "1.1", "2.1"]
+    assert sorted(nums, key=natural_wbs_sort_key) == ["1.1", "1.2", "1.10", "2.1"]
+
+    r = client.post(
+        "/api/auth/register",
+        json={
+            "email": "prevcycle@example.com",
+            "password": "Password123!",
+            "full_name": "Prev User",
+            "role": "Student",
+        },
+    )
+    h = {"X-CSRF-Token": r.json()["csrf_token"]}
+    sid = client.post("/api/students", json={"full_name": "Prev User"}, headers=h).json()["id"]
+
+    past_d = (date.today() - timedelta(days=45)).isoformat()
+    client.post(
+        f"/api/students/{sid}/deadlines",
+        json={
+            "school_name": "USC",
+            "item": "ED",
+            "due_date": past_d,
+            "cycle_group": "passed",
+            "cycle": "previous",
+        },
+        headers=h,
+    )
+    dls = client.get(f"/api/students/{sid}/deadlines", headers=h).json()
+    assert len(dls) == 1
+    assert dls[0]["is_overdue"] is False
+    assert dls[0]["days_left"] == 0
+    assert dls[0]["active_reminder_days"] == []
+
+
+def test_excel_import_skips_blank_formula_example_rows_and_banner_header(client: TestClient):
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Milestones"
+    ws.append(["University Application Tracker - Milestones"])  # Row 1 banner
+    ws.append(["ID", "Name", "Phase", "Gate", "Target Date", "Status", "Days Left"])  # Row 2 header
+    ws.append(["Example: M0", "Example milestone", "Research", "Yes", "2027-01-01", "Not started", "=E3-TODAY()"])
+    ws.append(["M1", "Shortlist confirmed", "Planning", "Yes", "2027-01-15", "Not started", "=E4-TODAY()"])
+    for r in range(5, 30):
+        ws.append([None, None, None, None, None, None, f'=IF(E{r}="","",E{r}-TODAY())'])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    r = client.post(
+        "/api/auth/register",
+        json={
+            "email": "excelclean@example.com",
+            "password": "Password123!",
+            "full_name": "Excel User",
+            "role": "Student",
+        },
+    )
+    h = {"X-CSRF-Token": r.json()["csrf_token"]}
+    sid = client.post("/api/students", json={"full_name": "Excel User"}, headers=h).json()["id"]
+
+    xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    prev = client.post(
+        f"/api/students/{sid}/excel/preview",
+        files={"file": ("tracker.xlsx", buf.getvalue(), xlsx_mime)},
+        headers=h,
+    )
+    assert prev.status_code == 200
+    data = prev.json()
+    assert data["errors"] == []
+    assert data["counts"]["milestones"] == 1
+    assert data["can_commit"] is True

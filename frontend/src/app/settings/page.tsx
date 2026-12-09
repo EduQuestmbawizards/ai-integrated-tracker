@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Copy, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { ApiError, studentsApi } from "@/lib/api";
-import type { MemberItem, UserRole } from "@/lib/types";
+import { ApiError, aiApi, studentsApi } from "@/lib/api";
+import type { AICallLogItem, MemberItem, UserRole } from "@/lib/types";
 import { useActiveStudent } from "@/lib/useActiveStudent";
 
 export default function SettingsPage() {
@@ -18,6 +18,7 @@ export default function SettingsPage() {
   const [lastInviteToken, setLastInviteToken] = useState<string | null>(null);
 
   const [targetPrice, setTargetPrice] = useState("");
+  const [aiLogs, setAiLogs] = useState<AICallLogItem[]>([]);
 
   const loadMembers = useCallback(async () => {
     if (!activeStudent) return;
@@ -27,7 +28,12 @@ export default function SettingsPage() {
         : ""
     );
     try {
-      setMembers(await studentsApi.listMembers(activeStudent.id));
+      const [mList, logs] = await Promise.all([
+        studentsApi.listMembers(activeStudent.id),
+        aiApi.listLogs(activeStudent.id),
+      ]);
+      setMembers(mList);
+      setAiLogs(logs);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load members.");
     }
@@ -210,6 +216,45 @@ export default function SettingsPage() {
               ))}
             </tbody>
           </table>
+        </div>
+
+        <div className="border-2 border-[#000000] p-4 bg-[#FFFFFF] space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-bold text-base">AI Call Log (Sources & Tokens)</h2>
+            <span className="border border-[#000000] bg-[#C9A227] px-2 py-0.5 text-xs font-bold">
+              {aiLogs.length} calls
+            </span>
+          </div>
+          {aiLogs.length === 0 ? (
+            <p className="text-xs">No AI research calls recorded yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b-2 border-[#000000]">
+                    <th className="p-2 font-bold">Time</th>
+                    <th className="p-2 font-bold">University</th>
+                    <th className="p-2 font-bold">Section</th>
+                    <th className="p-2 font-bold">Provider / Model</th>
+                    <th className="p-2 font-bold">Tokens</th>
+                    <th className="p-2 font-bold">Sources</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {aiLogs.map((log) => (
+                    <tr key={log.id} className="border-b border-[#000000]">
+                      <td className="p-2 whitespace-nowrap">{log.created_at.slice(0, 16).replace("T", " ")}</td>
+                      <td className="p-2 font-bold">{log.college_name || "—"}</td>
+                      <td className="p-2">{log.section}</td>
+                      <td className="p-2">{log.provider} · {log.model}</td>
+                      <td className="p-2 font-bold">{log.tokens_used ?? "—"}</td>
+                      <td className="p-2">{log.sources.length}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
     </AppShell>

@@ -46,13 +46,20 @@ class SearchSectionRequest(BaseModel):
 class SearchReportItem(BaseModel):
     label: str
     value: str
+    status: Literal["Official", "Expected", "Unofficial", "Not found"] = "Unofficial"
     source_url: str = ""
+    source_title: str = ""
     official_page_to_check: str = ""
     academic_year: str = ""
     last_checked_at: datetime
     verification_status: Literal["Verified", "Not verified"] = "Not verified"
+    cycle: Literal["previous", "target"] = "target"
+    confidence: float | None = None
     # Optional structured fields for deadlines / cost / scholarships
     due_date: str | None = None
+    official_date: str | None = None
+    expected_date: str | None = None
+    source_tag: str = "Unofficial / Unconfirmed"
     due_time: str | None = None
     source_timezone: str | None = None
     ist_datetime: str | None = None
@@ -73,6 +80,30 @@ class SearchSectionResponse(BaseModel):
     cached: bool = False
     items: list[SearchReportItem] = Field(default_factory=list)
     summary_note: str = ""
+    tokens_used: int | None = None
+    sources: list[str] = Field(default_factory=list)
+
+
+class SearchAllRequest(BaseModel):
+    canonical_name: str = Field(min_length=1, max_length=255)
+    short_name: str = Field(default="", max_length=64)
+    country: str = Field(default="USA", max_length=128)
+    official_domain: str = Field(default="", max_length=255)
+    course: str = Field(min_length=1, max_length=255)
+    degree_level: str = Field(default="Undergraduate", max_length=64)
+    intake: str = Field(default="Fall 2027", max_length=64)
+    citizenship: str = Field(default="", max_length=128)
+    curriculum: str = Field(default="A-Levels", max_length=128)
+    grades_summary: str = Field(default="")
+    refresh: bool = False
+
+
+class SearchAllResponse(BaseModel):
+    provider: str
+    model: str
+    sections: dict[SearchSectionName, SearchSectionResponse]
+    tokens_used: int | None = None
+    sources: list[str] = Field(default_factory=list)
 
 
 class AddToTrackerPreviewItem(BaseModel):
@@ -94,6 +125,8 @@ class AddToTrackerRequest(BaseModel):
     milestones: list[dict] = Field(default_factory=list)
     internal_lead_days: int = Field(default=14, ge=0, le=90)
     confirm_estimated: bool = False
+    generate_full_milestones: bool = False
+    owner_code: str = "S"
     preview_only: bool = True
 
 

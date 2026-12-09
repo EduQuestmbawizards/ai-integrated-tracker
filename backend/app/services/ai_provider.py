@@ -326,6 +326,22 @@ class GroqResearchAdapter:
             'Return ONLY JSON: {"candidates": [{"canonical_name": "...", '
             '"short_name": "...", "country": "...", "official_domain": "..."}]}'
         )
+        # Step 1: Fast lookup via qwen (no browser_search) for well-known universities
+        try:
+            response = self.client.chat.completions.create(
+                model="qwen/qwen3.8-27b",
+                messages=[{"role": "user", "content": prompt}],
+                max_completion_tokens=400,
+            )
+            raw_text = response.choices[0].message.content or "{}"
+            data = _extract_json_object(raw_text)
+            cands = [UniversityCandidate.model_validate(c) for c in data.get("candidates", [])]
+            if cands:
+                return cands
+        except Exception:
+            pass
+
+        # Step 2: Live browser_search for regional / less-known universities & colleges
         alt = "openai/gpt-oss-120b" if self.model == "openai/gpt-oss-20b" else "openai/gpt-oss-20b"
         groq_tools = cast(list[ChatCompletionToolUnionParam], [{"type": "browser_search"}])
         last_exc: Exception | None = None
@@ -339,7 +355,9 @@ class GroqResearchAdapter:
                 )
                 raw_text = response.choices[0].message.content or "{}"
                 data = _extract_json_object(raw_text)
-                return [UniversityCandidate.model_validate(c) for c in data.get("candidates", [])]
+                cands = [UniversityCandidate.model_validate(c) for c in data.get("candidates", [])]
+                if cands:
+                    return cands
             except Exception as exc:
                 last_exc = exc
                 if "429" in str(exc) or "rate_limit" in str(exc).lower():

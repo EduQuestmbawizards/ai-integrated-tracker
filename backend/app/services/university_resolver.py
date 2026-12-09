@@ -194,6 +194,9 @@ KNOWN_UNIVERSITIES: list[UniversityCandidate] = [
 ]
 
 
+GENERIC_WORDS = {"college", "university", "institute", "school", "of", "the", "at", "and", "in", "for"}
+
+
 def resolve_university_candidates(
     query: str,
     country_hint: str = "",
@@ -216,12 +219,13 @@ def resolve_university_candidates(
             scored.append((1.0, uni))
             continue
 
-        # Fuzzy / typo tolerance (no strict spelling required)
+        # Fuzzy / typo tolerance (ignore generic words like 'college' or 'university')
         ratio_name = SequenceMatcher(None, q, name_l).ratio()
         ratio_short = SequenceMatcher(None, q, short_l).ratio()
-        word_ratios = [SequenceMatcher(None, q, w).ratio() for w in name_l.split()]
+        meaningful_words = [w for w in name_l.split() if w not in GENERIC_WORDS and len(w) >= 3]
+        word_ratios = [SequenceMatcher(None, q, w).ratio() for w in meaningful_words]
         best = max(ratio_name, ratio_short, max(word_ratios, default=0.0))
-        if best >= 0.72:
+        if best >= 0.75:
             scored.append((best, uni))
 
     if country_hint:

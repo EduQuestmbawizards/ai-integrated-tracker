@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, ArrowRight, Bell, Check } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ApiError, remindersApi, trackerApi } from "@/lib/api";
-import type { DashboardData, ReminderItem } from "@/lib/types";
+import type { DashboardData, Milestone, ReminderItem } from "@/lib/types";
 import { useActiveStudent } from "@/lib/useActiveStudent";
 
 const TRACKER_ROUTES: Record<string, string> = {
@@ -18,6 +18,7 @@ const TRACKER_ROUTES: Record<string, string> = {
 export default function DashboardPage() {
   const { user, students, activeStudent, selectStudent, loading } = useActiveStudent(true);
   const [data, setData] = useState<DashboardData | null>(null);
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [dashLoading, setDashLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,11 +31,13 @@ export default function DashboardPage() {
     Promise.all([
       trackerApi.dashboard(activeStudent.id),
       remindersApi.list(activeStudent.id),
+      trackerApi.listMilestones(activeStudent.id),
     ])
-      .then(([dashRes, remRes]) => {
+      .then(([dashRes, remRes, msRes]) => {
         if (!cancelled) {
           setData(dashRes);
           setReminders(remRes.filter((r) => !r.is_read));
+          setMilestones(msRes.filter((m) => m.status !== "Done" && m.status !== "Dropped").slice(0, 5));
         }
       })
       .catch((err) => {
@@ -244,6 +247,34 @@ export default function DashboardPage() {
                 </div>
               </div>
             </div>
+
+            {milestones.length > 0 && (
+              <div className="border-2 border-[#000000] bg-[#FFFFFF] p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-bold text-lg">Next 5 Milestones & Gate Status</h2>
+                  <Link href="/milestones" className="text-xs font-bold underline">
+                    View all
+                  </Link>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-5 gap-2 text-xs">
+                  {milestones.map((m) => (
+                    <div key={m.id} className="border-2 border-[#000000] p-3 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-bold">{m.code}</span>
+                        {m.is_gate && (
+                          <span className="border border-[#000000] bg-[#C9A227] px-1.5 py-0.5 font-bold">
+                            GATE
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-bold">{m.name}</div>
+                      <div>Target: {m.target_date || "—"}</div>
+                      <div>Status: <strong>{m.status}</strong></div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>

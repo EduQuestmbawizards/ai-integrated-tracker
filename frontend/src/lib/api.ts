@@ -1,5 +1,6 @@
 import type {
   AddToTrackerResponse,
+  AICallLogItem,
   AIResearchRun,
   AuthResponse,
   CollegeItem,
@@ -14,6 +15,7 @@ import type {
   RegisterRole,
   ReminderItem,
   ResolveUniversityResponse,
+  SearchAllResponse,
   SearchSectionName,
   SearchSectionResponse,
   StudentFileItem,
@@ -301,6 +303,27 @@ export const aiApi = {
       body: JSON.stringify(payload),
     }),
 
+  searchAll: (
+    studentId: string,
+    payload: {
+      canonical_name: string;
+      short_name: string;
+      country: string;
+      official_domain: string;
+      course: string;
+      degree_level: string;
+      intake: string;
+      citizenship: string;
+      curriculum: string;
+      grades_summary: string;
+      refresh?: boolean;
+    }
+  ) =>
+    apiFetch<SearchAllResponse>(`/api/students/${studentId}/ai/search-report/all`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   addToTracker: (
     studentId: string,
     payload: {
@@ -314,6 +337,8 @@ export const aiApi = {
       tasks: Record<string, unknown>[];
       internal_lead_days?: number;
       confirm_estimated?: boolean;
+      generate_full_milestones?: boolean;
+      owner_code?: string;
       preview_only: boolean;
     }
   ) =>
@@ -321,6 +346,9 @@ export const aiApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  listLogs: (studentId: string) =>
+    apiFetch<AICallLogItem[]>(`/api/students/${studentId}/ai/logs`),
 };
 
 export const excelApi = {

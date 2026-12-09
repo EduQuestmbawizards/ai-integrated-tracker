@@ -180,105 +180,134 @@ export default function DeadlinesPage() {
           </button>
         </form>
 
-        <div className="border-2 border-[#000000] overflow-x-auto bg-[#FFFFFF]">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="border-b-2 border-[#000000] bg-[#C9A227]">
-                <th className="p-3 font-bold">School</th>
-                <th className="p-3 font-bold">Item</th>
-                <th className="p-3 font-bold">Source Date / TZ</th>
-                <th className="p-3 font-bold">IST</th>
-                <th className="p-3 font-bold">Days Left</th>
-                <th className="p-3 font-bold">Type / Check</th>
-                <th className="p-3 font-bold">Reminders</th>
-                <th className="p-3 font-bold">Status</th>
-                <th className="p-3 font-bold">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {busy && items.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="p-4 text-center font-bold">Loading…</td>
-                </tr>
-              ) : items.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="p-6 text-center">No deadlines yet. Add one above.</td>
-                </tr>
-              ) : (
-                items.map((d) => (
-                  <tr key={d.id} className="border-b border-[#000000]">
-                    <td className="p-3 font-bold">{d.school_name}</td>
-                    <td className="p-3 font-semibold">{d.item}</td>
-                    <td className="p-3 whitespace-nowrap">
-                      {d.due_date}
-                      {d.due_time ? ` ${d.due_time}` : ""}
-                      {d.source_timezone ? ` (${d.source_timezone})` : ""}
-                    </td>
-                    <td className="p-3 whitespace-nowrap font-semibold">
-                      {d.ist_datetime || "Time/TZ not set"}
-                    </td>
-                    <td className="p-3 font-bold">
-                      {d.days_left < 0 ? (
-                        <div className="flex flex-col gap-1">
-                          <StatusBadge status="Overdue" />
-                          <span className="text-xs">Passed {Math.abs(d.days_left)}d ago</span>
-                        </div>
-                      ) : d.days_left === 0 ? (
-                        "Today"
-                      ) : (
-                        `${d.days_left}d left`
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <div className="flex flex-col gap-1">
-                        <span className="text-xs font-bold">
-                          {d.is_estimated ? "Estimated, not official" : d.deadline_type} ({d.cycle_group})
-                        </span>
-                        {d.is_estimated && d.estimate_basis && (
-                          <span className="text-[11px]">{d.estimate_basis}</span>
-                        )}
-                        <StatusBadge status={d.is_verified ? "Verified" : "Not verified"} />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* LEFT: Previous Cycle (Record) */}
+          <div className="border-2 border-dashed border-[#000000] bg-[#FFFFFF] p-4 space-y-3">
+            <div className="flex items-center justify-between border-b-2 border-[#000000] pb-2">
+              <h2 className="font-bold text-base">Previous Cycle (Record)</h2>
+              <span className="border border-[#000000] px-2 py-0.5 text-xs font-bold">
+                {items.filter((d) => d.cycle === "previous" || d.cycle_group === "passed").length} passed
+              </span>
+            </div>
+            {busy && items.length === 0 ? (
+              <div className="p-4 text-center font-bold text-sm">Loading…</div>
+            ) : items.filter((d) => d.cycle === "previous" || d.cycle_group === "passed").length === 0 ? (
+              <div className="p-4 text-sm">No previous-cycle records.</div>
+            ) : (
+              <div className="space-y-2">
+                {items
+                  .filter((d) => d.cycle === "previous" || d.cycle_group === "passed")
+                  .map((d) => (
+                    <div key={d.id} className="border border-dashed border-[#000000] p-3 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold">{d.school_name} · {d.item}</span>
+                        <span className="border border-[#000000] px-1.5 py-0.5 font-bold">Passed</span>
                       </div>
-                    </td>
-                    <td className="p-3">
-                      {d.active_reminder_days.length > 0 ? (
-                        <span className="inline-flex items-center gap-1 border border-[#000000] bg-[#C9A227] px-2 py-0.5 text-xs font-bold">
-                          <Bell className="w-3 h-3" aria-hidden="true" />
-                          {d.active_reminder_days.join(", ")}d
-                        </span>
-                      ) : (
-                        "—"
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Exact date: <strong>{d.official_date || d.due_date}</strong></span>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${d.item}`}
+                          onClick={() => handleDelete(d.id)}
+                          className="border border-[#000000] p-1 hover:bg-[#000000] hover:text-[#FFFFFF] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT: Target Cycle (Upcoming) */}
+          <div className="border-2 border-[#000000] bg-[#FFFFFF] p-4 space-y-3">
+            <div className="flex items-center justify-between border-b-2 border-[#000000] pb-2">
+              <h2 className="font-bold text-base">
+                {activeStudent?.intake || "Fall 2027"} (Upcoming)
+              </h2>
+              <span className="border border-[#000000] bg-[#C9A227] px-2 py-0.5 text-xs font-bold">
+                {items.filter((d) => d.cycle !== "previous" && d.cycle_group !== "passed").length} active
+              </span>
+            </div>
+            {busy && items.length === 0 ? (
+              <div className="p-4 text-center font-bold text-sm">Loading…</div>
+            ) : items.filter((d) => d.cycle !== "previous" && d.cycle_group !== "passed").length === 0 ? (
+              <div className="p-4 text-sm">No upcoming target-cycle deadlines yet.</div>
+            ) : (
+              <div className="space-y-2">
+                {items
+                  .filter((d) => d.cycle !== "previous" && d.cycle_group !== "passed")
+                  .map((d) => (
+                    <div key={d.id} className="border-2 border-[#000000] p-3 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-bold text-sm">{d.school_name} · {d.item}</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="border border-[#000000] bg-[#C9A227] px-1.5 py-0.5 font-bold">
+                            {d.is_estimated ? "Expected" : d.source_tag || "Official"}
+                          </span>
+                          <StatusBadge status={d.is_verified ? "Verified" : "Not verified"} />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div>
+                          <div className="font-bold">{d.is_estimated ? "Expected Date" : "Official Date"}</div>
+                          <div>{d.official_date || d.expected_date || d.due_date}</div>
+                        </div>
+                        <div>
+                          <div className="font-bold">IST / TZ</div>
+                          <div>{d.ist_datetime || "Time not set"}</div>
+                        </div>
+                        <div>
+                          <div className="font-bold">Days Left</div>
+                          <div className="font-bold">
+                            {d.days_left === 0 ? "Today" : d.days_left > 0 ? `${d.days_left}d left` : "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="font-bold">Reminders</div>
+                          <div>
+                            {d.active_reminder_days.length > 0 ? (
+                              <span className="inline-flex items-center gap-1 border border-[#000000] bg-[#C9A227] px-1.5 py-0.5 font-bold">
+                                <Bell className="w-3 h-3" aria-hidden="true" />
+                                {d.active_reminder_days.join(", ")}d
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      {d.is_estimated && d.estimate_basis && (
+                        <div className="border-t border-[#000000] pt-1">{d.estimate_basis}</div>
                       )}
-                    </td>
-                    <td className="p-3">
-                      <select
-                        aria-label={`Submission status for ${d.item}`}
-                        value={d.submission_status}
-                        onChange={(e) =>
-                          handleStatusChange(d.id, e.target.value as SubmissionStatus)
-                        }
-                        className="border border-[#000000] bg-[#FFFFFF] text-xs px-1.5 py-1 font-semibold"
-                      >
-                        {SUB_STATUSES.map((s) => (
-                          <option key={s} value={s}>{s}</option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="p-3">
-                      <button
-                        type="button"
-                        aria-label={`Delete ${d.item}`}
-                        onClick={() => handleDelete(d.id)}
-                        className="border border-[#000000] p-1 hover:bg-[#000000] hover:text-[#FFFFFF] cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <select
+                          aria-label={`Submission status for ${d.item}`}
+                          value={d.submission_status}
+                          onChange={(e) =>
+                            handleStatusChange(d.id, e.target.value as SubmissionStatus)
+                          }
+                          className="border border-[#000000] bg-[#FFFFFF] text-xs px-1.5 py-1 font-semibold"
+                        >
+                          {SUB_STATUSES.map((s) => (
+                            <option key={s} value={s}>{s}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${d.item}`}
+                          onClick={() => handleDelete(d.id)}
+                          className="border border-[#000000] p-1 hover:bg-[#000000] hover:text-[#FFFFFF] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </AppShell>

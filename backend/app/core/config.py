@@ -53,7 +53,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
-    ai_rate_limit_per_hour: int = 20
+    ai_rate_limit_per_hour: int = 120
     ai_cache_ttl_hours: int = 24
 
     @property

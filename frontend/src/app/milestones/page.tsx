@@ -24,6 +24,11 @@ export default function MilestonesPage() {
   const [passCriteria, setPassCriteria] = useState("");
   const [ownerCode, setOwnerCode] = useState("S");
 
+  useEffect(() => {
+    if (!user) return;
+    setOwnerCode(user.role === "Parent" ? "F" : user.role === "Counselor" ? "C" : "S");
+  }, [user]);
+
   const load = useCallback(async () => {
     if (!activeStudent) return;
     setBusy(true);
@@ -145,13 +150,17 @@ export default function MilestonesPage() {
             onChange={(e) => setTargetDate(e.target.value)}
             className="border-2 border-[#000000] px-2.5 py-1.5 text-sm"
           />
-          <input
-            type="text"
-            placeholder="Owner (S/F/M/C)"
+          <select
+            aria-label="Owner"
             value={ownerCode}
             onChange={(e) => setOwnerCode(e.target.value)}
-            className="border-2 border-[#000000] px-2.5 py-1.5 text-sm"
-          />
+            className="border-2 border-[#000000] bg-[#FFFFFF] px-2.5 py-1.5 text-sm font-semibold"
+          >
+            <option value="S">Student (S) · {user.full_name}</option>
+            <option value="F">Parent - Father (F)</option>
+            <option value="M">Parent - Mother (M)</option>
+            <option value="C">Counselor (C)</option>
+          </select>
           <input
             type="text"
             placeholder="Pass criteria"

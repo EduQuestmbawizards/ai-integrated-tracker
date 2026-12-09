@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ApiError, trackerApi } from "@/lib/api";
-import type { GradeItem, GradeValue } from "@/lib/types";
+import type { CollegeItem, GradeItem, GradeValue } from "@/lib/types";
 import { useActiveStudent } from "@/lib/useActiveStudent";
 
 const GRADE_OPTIONS: GradeValue[] = ["", "A*", "A", "B", "C", "D", "E", "U"];
@@ -12,6 +12,7 @@ const GRADE_OPTIONS: GradeValue[] = ["", "A*", "A", "B", "C", "D", "E", "U"];
 export default function GradesPage() {
   const { user, students, activeStudent, selectStudent, loading } = useActiveStudent(true);
   const [items, setItems] = useState<GradeItem[]>([]);
+  const [colleges, setColleges] = useState<CollegeItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,7 +29,12 @@ export default function GradesPage() {
     setBusy(true);
     setError(null);
     try {
-      setItems(await trackerApi.listGrades(activeStudent.id));
+      const [gList, cList] = await Promise.all([
+        trackerApi.listGrades(activeStudent.id),
+        trackerApi.listColleges(activeStudent.id),
+      ]);
+      setItems(gList);
+      setColleges(cList);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load grades.");
     } finally {
@@ -267,6 +273,40 @@ export default function GradesPage() {
             </tbody>
           </table>
         </div>
+
+        {colleges.length > 0 && (
+          <div className="border-2 border-[#000000] bg-[#FFFFFF] p-4 space-y-2">
+            <h2 className="font-bold text-base">Eligibility Check vs Saved Colleges</h2>
+            <p className="text-xs">
+              Current A-Level summary:{" "}
+              <strong>
+                {items.length > 0
+                  ? items
+                      .map((g) => `${g.subject}: ${g.final || g.predicted || g.mock || "TBD"}`)
+                      .join(" · ")
+                  : "No grades entered yet"}
+              </strong>
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+              {colleges.map((c) => {
+                const strongCount = items.filter((g) =>
+                  ["A*", "A", "B"].includes((g.final || g.predicted || "").toUpperCase())
+                ).length;
+                return (
+                  <div key={c.id} className="border border-[#000000] p-3 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold">{c.canonical_name}</div>
+                      <div>{c.program || "General"} · {c.country}</div>
+                    </div>
+                    <span className="border border-[#000000] bg-[#C9A227] px-2 py-0.5 font-bold">
+                      {strongCount >= 3 ? "Meets A*-B baseline" : `${strongCount}/3 A*-B subjects`}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </AppShell>
   );
