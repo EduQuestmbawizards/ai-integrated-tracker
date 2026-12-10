@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { AlertCircle, GraduationCap } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { ApiError, authApi } from "@/lib/api";
 import type { RegisterRole } from "@/lib/types";
 
@@ -50,10 +50,13 @@ export default function RegisterPage() {
   return (
     <div className="min-h-screen bg-[#FFFFFF] text-[#000000] flex items-center justify-center p-4">
       <div className="w-full max-w-md border-2 border-[#000000] bg-[#FFFFFF] p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <span className="inline-flex items-center justify-center w-10 h-10 bg-[#C9A227] border-2 border-[#000000]">
-            <GraduationCap className="w-5 h-5 text-[#000000]" aria-hidden="true" />
-          </span>
+        <div className="mb-6 space-y-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo.jpg"
+            alt="UniTracker - University Application Tracker"
+            className="w-full h-auto max-h-24 object-contain border-2 border-[#000000] bg-[#C9A227]"
+          />
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Create account</h1>
             <p className="text-sm">Invite-based access keeps student data private</p>

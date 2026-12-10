@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { AlertCircle, GraduationCap, ShieldCheck } from "lucide-react";
+import { AlertCircle, ShieldCheck } from "lucide-react";
 import { ApiError, authApi, studentsApi } from "@/lib/api";
 
 export default function LoginPage() {
@@ -45,19 +45,20 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-[#FFFFFF] text-[#000000] flex items-center justify-center p-4">
       <div className="w-full max-w-md border-2 border-[#000000] bg-[#FFFFFF] p-8">
-        <div className="flex items-center gap-3 mb-5">
-          <span className="inline-flex items-center justify-center w-10 h-10 bg-[#C9A227] border-2 border-[#000000]">
-            {mode === "admin" ? (
+        <div className="mb-5 space-y-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo.jpg"
+            alt="UniTracker - University Application Tracker"
+            className="w-full h-auto max-h-24 object-contain border-2 border-[#000000] bg-[#C9A227]"
+          />
+          <div className="flex items-center gap-2">
+            {mode === "admin" && (
               <ShieldCheck className="w-5 h-5 text-[#000000]" aria-hidden="true" />
-            ) : (
-              <GraduationCap className="w-5 h-5 text-[#000000]" aria-hidden="true" />
             )}
-          </span>
-          <div>
             <h1 className="text-2xl font-bold tracking-tight">
               {mode === "admin" ? "Admin Sign in" : "Sign in"}
             </h1>
-            <p className="text-sm">University Application Tracker</p>
           </div>
         </div>
 

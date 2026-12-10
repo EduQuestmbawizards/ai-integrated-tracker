@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { GraduationCap, LogOut, Menu, X } from "lucide-react";
+import { LogOut, Menu, X } from "lucide-react";
 import { useState } from "react";
 import { authApi } from "@/lib/api";
 import type { CollegeItem, StudentProfile, User } from "@/lib/types";
@@ -62,10 +62,12 @@ export function AppShell({
               href={user.role === "Admin" ? "/admin" : "/dashboard"}
               className="flex items-center gap-2 font-bold text-lg tracking-tight no-underline"
             >
-              <span className="inline-flex items-center justify-center w-9 h-9 bg-[#C9A227] border-2 border-[#000000]">
-                <GraduationCap className="w-5 h-5 text-[#000000]" aria-hidden="true" />
-              </span>
-              <span>UniTracker</span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo.jpg"
+                alt="UniTracker"
+                className="h-10 w-auto border-2 border-[#000000] object-contain"
+              />
             </Link>
             {activeStudent && (
               <span className="hidden md:inline-block text-xs font-semibold px-2.5 py-1 border border-[#000000] bg-[#C9A227] text-[#000000]">

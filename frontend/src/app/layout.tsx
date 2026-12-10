@@ -4,6 +4,10 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "University Application Tracker",
   description: "Structured university application planner with verified AI research.",
+  icons: {
+    icon: "/favicon.jpg",
+    apple: "/favicon.jpg",
+  },
 };
 
 export default function RootLayout({
