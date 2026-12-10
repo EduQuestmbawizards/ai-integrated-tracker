@@ -3,7 +3,9 @@ from __future__ import annotations
 import smtplib
 from datetime import datetime, timezone
 from email.message import EmailMessage
+from urllib.parse import urlparse
 
+from fastapi import Request
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -49,10 +51,31 @@ def _format_ist(dt: datetime) -> str:
     return aware.astimezone(IST_ZONE).strftime("%Y-%m-%d %H:%M IST")
 
 
-def _build_email_content(email_type: str, user: User) -> tuple[str, str, str]:
+def resolve_request_app_url(request: Request | None) -> str:
+    """Derive frontend base URL from Origin/Referer/X-Forwarded-Host for multi-subdomain deploys."""
+    cfg = get_settings()
+    if request is not None:
+        origin = (request.headers.get("origin") or "").strip().rstrip("/")
+        if origin.startswith(("http://", "https://")):
+            return origin
+        referer = (request.headers.get("referer") or "").strip()
+        if referer.startswith(("http://", "https://")):
+            parsed = urlparse(referer)
+            if parsed.scheme and parsed.netloc:
+                return f"{parsed.scheme}://{parsed.netloc}"
+        fwd_host = (request.headers.get("x-forwarded-host") or "").strip()
+        if fwd_host:
+            proto = (request.headers.get("x-forwarded-proto") or "https").strip()
+            return f"{proto}://{fwd_host.split(',')[0].strip()}".rstrip("/")
+    return cfg.app_url.strip().rstrip("/")
+
+
+def _build_email_content(
+    email_type: str, user: User, app_url_override: str = ""
+) -> tuple[str, str, str]:
     """Return (recipient_email, subject, body) — never includes passwords or tokens."""
     cfg = get_settings()
-    app_url = cfg.app_url.rstrip("/")
+    app_url = (app_url_override or cfg.app_url).strip().rstrip("/")
 
     if email_type == "signup_welcome":
         return (
@@ -63,6 +86,7 @@ def _build_email_content(email_type: str, user: User) -> tuple[str, str, str]:
     if email_type == "admin_new_signup":
         admin_to = cfg.admin_email.strip()
         ist_time = _format_ist(user.created_at)
+        admin_link = f"{app_url}/admin" if app_url else "/admin"
         return (
             admin_to,
             "New tracker signup",
@@ -73,17 +97,18 @@ def _build_email_content(email_type: str, user: User) -> tuple[str, str, str]:
                 f"Phone: {user.phone or 'Not provided'}\n"
                 f"Role: {user.role}\n"
                 f"Signup Date/Time (IST): {ist_time}\n\n"
-                f"Review in Admin Dashboard: {app_url}/admin\n"
+                f"Review in Admin Dashboard: {admin_link}\n"
             ),
         )
     if email_type == "access_granted":
+        login_line = f"Sign in here: {app_url}/login\n" if app_url else "You can now sign in to your account.\n"
         return (
             user.email,
             "UniTracker Access Granted",
             (
                 f"Hi {user.full_name},\n\n"
                 "Your access to UniTracker has been granted.\n"
-                f"Sign in here: {app_url}/login\n"
+                f"{login_line}"
             ),
         )
     if email_type == "access_revoked":
@@ -99,8 +124,12 @@ def _build_email_content(email_type: str, user: User) -> tuple[str, str, str]:
     raise ValueError(f"Unsupported email_type: {email_type}")
 
 
-def send_and_log_email(db: Session, email_type: str, user: User) -> EmailLog:
-    recipient, subject, body = _build_email_content(email_type, user)
+def send_and_log_email(
+    db: Session, email_type: str, user: User, app_url_override: str = ""
+) -> EmailLog:
+    recipient, subject, body = _build_email_content(
+        email_type, user, app_url_override=app_url_override
+    )
     now = datetime.now(timezone.utc)
     log = EmailLog(
         recipient_email=recipient or "(missing-recipient)",

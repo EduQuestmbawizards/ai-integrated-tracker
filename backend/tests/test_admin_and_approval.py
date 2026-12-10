@@ -50,6 +50,7 @@ def test_pending_signup_emails_and_non_admin_blocked(
             "full_name": "Pending Student",
             "role": "Student",
         },
+        headers={"Origin": "https://sub2.eduquest.in"},
     )
     assert reg.status_code == 201
     body = reg.json()
@@ -80,6 +81,7 @@ def test_pending_signup_emails_and_non_admin_blocked(
     )
     assert "New tracker signup" in by_to["admin@example.com"]["subject"]
     assert "+919876543210" in by_to["admin@example.com"]["body"]
+    assert "https://sub2.eduquest.in/admin" in by_to["admin@example.com"]["body"]
     assert "Password123!" not in by_to["pending.student@example.com"]["body"]
     assert "Password123!" not in by_to["admin@example.com"]["body"]
 

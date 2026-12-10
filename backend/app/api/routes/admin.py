@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -33,7 +33,12 @@ from app.models.models import (
 )
 from app.schemas.student import StudentProfileResponse
 from app.schemas.tracker import WeeklyReviewResponse
-from app.services.email_service import _format_ist, resend_email_log, send_and_log_email
+from app.services.email_service import (
+    _format_ist,
+    resend_email_log,
+    resolve_request_app_url,
+    send_and_log_email,
+)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -158,6 +163,7 @@ def get_admin_user_detail(
 @router.post("/students/{user_id}/grant")
 def grant_student_access(
     user_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> dict:
@@ -171,7 +177,9 @@ def grant_student_access(
     db.commit()
     db.refresh(u)
 
-    email_log = send_and_log_email(db, "access_granted", u)
+    email_log = send_and_log_email(
+        db, "access_granted", u, app_url_override=resolve_request_app_url(request)
+    )
     return {
         "id": u.id,
         "approval_status": u.approval_status,

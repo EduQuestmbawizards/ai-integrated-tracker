@@ -14,7 +14,7 @@ from app.core.security import (
 from app.db.session import get_db
 from app.models.models import User
 from app.schemas.auth import AuthResponse, LoginRequest, RegisterRequest, UserResponse
-from app.services.email_service import send_and_log_email
+from app.services.email_service import resolve_request_app_url, send_and_log_email
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -98,8 +98,9 @@ def register(
     db.commit()
     db.refresh(user)
 
-    send_and_log_email(db, "signup_welcome", user)
-    send_and_log_email(db, "admin_new_signup", user)
+    app_origin = resolve_request_app_url(request)
+    send_and_log_email(db, "signup_welcome", user, app_url_override=app_origin)
+    send_and_log_email(db, "admin_new_signup", user, app_url_override=app_origin)
 
     return AuthResponse(
         user=UserResponse.model_validate(user),
