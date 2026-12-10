@@ -18,6 +18,7 @@ from app.models.models import (
     WeeklyReview,
 )
 from app.services.calculations import GRADE_SCALE
+from app.services.cycle_dates import build_cycle_dates_pair, derive_cycle_labels
 
 VALID_STATUSES = {"Not started", "In progress", "Blocked", "Done", "Dropped"}
 VALID_CATEGORIES = {"Reach", "Target-Reach", "Target", "Likely"}
@@ -83,8 +84,19 @@ def _parse_bool(val: Any) -> bool:
     return s in ("yes", "true", "1", "y")
 
 
-def export_student_workbook(student: StudentProfile, db: Session) -> bytes:
+def _filter_col(stmt, col_attr, college_id: str | None):
+    if college_id is None:
+        return stmt
+    if college_id == "general":
+        return stmt.where(col_attr.is_(None))
+    return stmt.where(col_attr == college_id)
+
+
+def export_student_workbook(
+    student: StudentProfile, db: Session, college_id: str | None = None
+) -> bytes:
     wb = Workbook()
+    prev_lbl, up_lbl = derive_cycle_labels(student.intake)
 
     # 1. Dashboard sheet
     ws_dash = wb.active
@@ -117,9 +129,11 @@ def export_student_workbook(student: StudentProfile, db: Session) -> bytes:
         ]
     )
     milestones = db.scalars(
-        select(Milestone)
-        .where(Milestone.student_id == student.id)
-        .order_by(Milestone.sort_order, Milestone.code)
+        _filter_col(
+            select(Milestone).where(Milestone.student_id == student.id),
+            Milestone.college_id,
+            college_id,
+        ).order_by(Milestone.sort_order, Milestone.code)
     ).all()
     for idx, m in enumerate(milestones, start=2):
         ws_m.append(
@@ -157,7 +171,11 @@ def export_student_workbook(student: StudentProfile, db: Session) -> bytes:
         ]
     )
     tasks = db.scalars(
-        select(Task).where(Task.student_id == student.id).order_by(Task.sort_order, Task.number)
+        _filter_col(
+            select(Task).where(Task.student_id == student.id),
+            Task.college_id,
+            college_id,
+        ).order_by(Task.sort_order, Task.number)
     ).all()
     for idx, t in enumerate(tasks, start=2):
         ws_t.append(
@@ -190,12 +208,32 @@ def export_student_workbook(student: StudentProfile, db: Session) -> bytes:
             "Verified",
             "Submission Status",
             "Confirmation Notes",
+            prev_lbl,
+            up_lbl,
         ]
     )
     deadlines = db.scalars(
-        select(Deadline).where(Deadline.student_id == student.id).order_by(Deadline.due_date)
+        _filter_col(
+            select(Deadline).where(Deadline.student_id == student.id),
+            Deadline.college_id,
+            college_id,
+        ).order_by(Deadline.due_date)
     ).all()
     for d in deadlines:
+        is_prev = d.cycle == "previous" or d.cycle_group == "passed"
+        cd = build_cycle_dates_pair(
+            intake=student.intake,
+            previous_date=(d.official_date or d.due_date) if is_prev else None,
+            upcoming_official_date=(
+                (d.official_date or d.due_date) if (not is_prev and not d.is_estimated) else None
+            ),
+            upcoming_expected_date=(
+                (d.expected_date or d.due_date) if (not is_prev and d.is_estimated) else None
+            ),
+            upcoming_is_verified=d.is_verified,
+            due_time=d.due_time,
+            source_timezone=d.source_timezone,
+        )
         ws_d.append(
             [
                 sanitize_cell_text(d.school_name),
@@ -207,6 +245,8 @@ def export_student_workbook(student: StudentProfile, db: Session) -> bytes:
                 "Yes" if d.is_verified else "No",
                 d.submission_status,
                 sanitize_cell_text(d.confirmation_notes),
+                cd.previous_date or "Not found",
+                cd.upcoming_date or "Not found",
             ]
         )
 
@@ -243,11 +283,12 @@ def export_student_workbook(student: StudentProfile, db: Session) -> bytes:
             "Notes",
         ]
     )
-    colleges = db.scalars(
-        select(College)
-        .where(College.student_id == student.id)
-        .order_by(College.sort_order, College.canonical_name)
-    ).all()
+    col_stmt = select(College).where(College.student_id == student.id)
+    if college_id == "general":
+        col_stmt = col_stmt.where(College.id == "__none__")
+    elif college_id is not None:
+        col_stmt = col_stmt.where(College.id == college_id)
+    colleges = db.scalars(col_stmt.order_by(College.sort_order, College.canonical_name)).all()
     for idx, c in enumerate(colleges, start=2):
         ws_c.append(
             [
@@ -338,9 +379,11 @@ def export_student_workbook(student: StudentProfile, db: Session) -> bytes:
         ]
     )
     reviews = db.scalars(
-        select(WeeklyReview)
-        .where(WeeklyReview.student_id == student.id)
-        .order_by(WeeklyReview.week_start_date)
+        _filter_col(
+            select(WeeklyReview).where(WeeklyReview.student_id == student.id),
+            WeeklyReview.college_id,
+            college_id,
+        ).order_by(WeeklyReview.week_start_date)
     ).all()
     for w in reviews:
         ws_w.append(

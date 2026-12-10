@@ -18,12 +18,15 @@ export interface User {
   email: string;
   full_name: string;
   role: UserRole;
+  phone?: string;
+  approval_status?: string;
   is_active: boolean;
 }
 
 export interface AuthResponse {
   user: User;
   csrf_token: string;
+  message?: string;
 }
 
 export interface OwnerCodeItem {
@@ -82,6 +85,24 @@ export interface InviteCreateResponse {
   invite_token: string;
 }
 
+export interface CycleDatesInfo {
+  previous_label: string;
+  upcoming_label: string;
+  previous_date: string | null;
+  previous_status: string;
+  upcoming_date: string | null;
+  upcoming_status: string;
+  upcoming_is_official: boolean;
+  upcoming_is_expected: boolean;
+  upcoming_is_verified: boolean;
+  upcoming_reason: string;
+  days_left: number | null;
+  ist_datetime: string | null;
+  reminder_days: number[];
+  source_url?: string;
+  source_tag?: string;
+}
+
 export interface Milestone {
   id: string;
   student_id: string;
@@ -99,6 +120,7 @@ export interface Milestone {
   notes: string;
   sort_order: number;
   days_left: number | null;
+  cycle_dates?: CycleDatesInfo | null;
 }
 
 export interface TaskItem {
@@ -123,6 +145,7 @@ export interface TaskItem {
   notes: string;
   sort_order: number;
   days_left: number | null;
+  cycle_dates?: CycleDatesInfo | null;
 }
 
 export interface DeadlineItem {
@@ -152,6 +175,7 @@ export interface DeadlineItem {
   days_left: number;
   is_overdue: boolean;
   active_reminder_days: number[];
+  cycle_dates?: CycleDatesInfo | null;
 }
 
 export interface CollegeItem {
@@ -188,6 +212,7 @@ export interface CollegeItem {
   within_target: boolean | null;
   show_fafsa: boolean;
   show_css: boolean;
+  cycle_dates?: CycleDatesInfo | null;
 }
 
 export interface GradeItem {
@@ -208,6 +233,7 @@ export interface GradeItem {
 export interface WeeklyReviewItem {
   id: string;
   student_id: string;
+  college_id?: string | null;
   week_label: string;
   week_start_date: string;
   deadlines_checked: string;
@@ -219,6 +245,7 @@ export interface WeeklyReviewItem {
   studies_wellbeing: string;
   decision: string;
   next_action_owner: string;
+  cycle_dates?: CycleDatesInfo | null;
 }
 
 export interface TrackerStats {
@@ -362,6 +389,7 @@ export interface SearchReportItem {
   amount_inr: number | null;
   exchange_rate_info: string | null;
   international_allowed: string | null;
+  cycle_dates?: CycleDatesInfo | null;
 }
 
 export interface SearchSectionResponse {
@@ -388,6 +416,7 @@ export interface AddToTrackerPreviewItem {
 
 export interface AddToTrackerResponse {
   preview_only: boolean;
+  college_id?: string | null;
   items: AddToTrackerPreviewItem[];
   created_college: boolean;
   created_milestones: number;
@@ -406,4 +435,60 @@ export interface AICallLogItem {
   tokens_used: number | null;
   sources: string[];
   created_at: string;
+}
+
+export interface AdminStudentListItem {
+  id: string;
+  email: string;
+  full_name: string;
+  phone: string;
+  role: UserRole;
+  approval_status: "pending" | "approved" | "revoked";
+  is_active: boolean;
+  created_at: string;
+  signup_ist: string;
+  student_profiles_count: number;
+  colleges_count: number;
+}
+
+export interface AdminStudentDetail {
+  user: {
+    id: string;
+    email: string;
+    full_name: string;
+    phone: string;
+    role: UserRole;
+    approval_status: "pending" | "approved" | "revoked";
+    is_active: boolean;
+    signup_ist: string;
+  };
+  profiles: {
+    profile: StudentProfile;
+    colleges: CollegeItem[];
+    milestones: Milestone[];
+    tasks: TaskItem[];
+    deadlines: DeadlineItem[];
+    grades: GradeItem[];
+    weekly_reviews: WeeklyReviewItem[];
+  }[];
+}
+
+export interface AdminAuditLogItem {
+  id: string;
+  action: "grant" | "revoke";
+  actor_email: string;
+  target_email: string;
+  target_name: string;
+  created_at_ist: string;
+}
+
+export interface AdminEmailLogItem {
+  id: string;
+  recipient_email: string;
+  email_type: string;
+  subject: string;
+  status: "sent" | "failed";
+  error_message: string;
+  created_at_ist: string;
+  sent_at_ist: string | null;
 }

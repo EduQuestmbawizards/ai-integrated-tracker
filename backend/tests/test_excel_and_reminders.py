@@ -3,22 +3,19 @@ from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from sqlalchemy.orm import Session
+
+from tests.conftest import register_and_login
 
 
 def test_excel_round_trip_formulas_duplicates_and_reminders(
-    client: TestClient, monkeypatch, tmp_path
+    client: TestClient, db_session: Session, monkeypatch, tmp_path
 ):
     monkeypatch.setattr("app.services.storage_service.LOCAL_UPLOAD_ROOT", tmp_path)
-    r = client.post(
-        "/api/auth/register",
-        json={
-            "email": "excel@example.com",
-            "password": "Password123!",
-            "full_name": "Excel Student",
-            "role": "Student",
-        },
+    auth = register_and_login(
+        client, db_session, "excel@example.com", "Password123!", "Excel Student"
     )
-    h = {"X-CSRF-Token": r.json()["csrf_token"]}
+    h = {"X-CSRF-Token": auth["csrf_token"]}
 
     s1 = client.post(
         "/api/students",

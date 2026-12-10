@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Check, ExternalLink, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { CycleDates } from "@/components/CycleDates";
 import { StatusBadge } from "@/components/StatusBadge";
 import { aiApi, ApiError, trackerApi } from "@/lib/api";
 import type {
@@ -16,7 +17,17 @@ import { useActiveStudent } from "@/lib/useActiveStudent";
 const CATEGORIES: CollegeCategory[] = ["Reach", "Target-Reach", "Target", "Likely"];
 
 export default function CollegesPage() {
-  const { user, students, activeStudent, selectStudent, loading } = useActiveStudent(true);
+  const {
+    user,
+    students,
+    activeStudent,
+    selectStudent,
+    colleges,
+    activeCollegeId,
+    selectCollege,
+    reloadColleges,
+    loading,
+  } = useActiveStudent(true);
   const [items, setItems] = useState<CollegeItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,13 +61,13 @@ export default function CollegesPage() {
     setBusy(true);
     setError(null);
     try {
-      setItems(await trackerApi.listColleges(activeStudent.id));
+      setItems(await trackerApi.listColleges(activeStudent.id, activeCollegeId || undefined));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load colleges.");
     } finally {
       setBusy(false);
     }
-  }, [activeStudent]);
+  }, [activeStudent, activeCollegeId]);
 
   useEffect(() => {
     load();
@@ -116,6 +127,7 @@ export default function CollegesPage() {
       setMerit("");
       setNeedGrant("");
       await load();
+      await reloadColleges();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to add college.");
     }
@@ -159,6 +171,7 @@ export default function CollegesPage() {
       const updated = await aiApi.approveRun(activeStudent.id, activeRun.id, approved, rejected);
       setActiveRun(updated);
       await load();
+      await reloadColleges();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to apply research.");
     }
@@ -169,6 +182,7 @@ export default function CollegesPage() {
     try {
       await trackerApi.updateCollege(activeStudent.id, id, { decision });
       await load();
+      await reloadColleges();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to update decision.");
     }
@@ -179,6 +193,7 @@ export default function CollegesPage() {
     try {
       await trackerApi.deleteCollege(activeStudent.id, id);
       await load();
+      await reloadColleges();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to delete college.");
     }
@@ -201,6 +216,9 @@ export default function CollegesPage() {
       students={students}
       activeStudent={activeStudent}
       onSelectStudent={selectStudent}
+      colleges={colleges}
+      activeCollegeId={activeCollegeId}
+      onSelectCollege={selectCollege}
     >
       <div className="space-y-6">
         <div className="flex items-center justify-between border-b-2 border-[#000000] pb-3">
@@ -510,7 +528,9 @@ export default function CollegesPage() {
                     <td className="p-3">{c.program || "—"}</td>
                     <td className="p-3 font-semibold">{c.category}</td>
                     <td className="p-3">{c.round}</td>
-                    <td className="p-3 whitespace-nowrap font-semibold">{c.deadline_date || "—"}</td>
+                    <td className="p-3 min-w-[260px]">
+                      <CycleDates cycleDates={c.cycle_dates} intake={activeStudent?.intake} compact />
+                    </td>
                     <td className="p-3"><StatusBadge status={c.application_status} /></td>
                     {anyFafsa && <td className="p-3">{c.show_fafsa ? c.fafsa_status : "N/A"}</td>}
                     {anyCss && <td className="p-3">{c.show_css ? c.css_status : "N/A"}</td>}

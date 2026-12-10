@@ -1,6 +1,7 @@
 from datetime import date, datetime, timezone
 
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from app.services.calculations import (
     compute_deadline_timing,
@@ -11,6 +12,7 @@ from app.services.calculations import (
     is_css_applicable,
     is_fafsa_applicable,
 )
+from tests.conftest import register_and_login
 
 
 def test_net_price_and_within_target_rules():
@@ -75,18 +77,12 @@ def test_percent_done_excludes_dropped():
     assert compute_percent_done(0, 0) == 0.0
 
 
-def test_tracker_crud_dashboard_and_role_matrix(client: TestClient):
+def test_tracker_crud_dashboard_and_role_matrix(client: TestClient, db_session: Session):
     # Register Student and create profile
-    r = client.post(
-        "/api/auth/register",
-        json={
-            "email": "filmstudent@example.com",
-            "password": "Password123!",
-            "full_name": "Film Student",
-            "role": "Student",
-        },
+    auth = register_and_login(
+        client, db_session, "filmstudent@example.com", "Password123!", "Film Student"
     )
-    csrf = r.json()["csrf_token"]
+    csrf = auth["csrf_token"]
     h = {"X-CSRF-Token": csrf}
 
     s = client.post(
@@ -171,16 +167,10 @@ def test_tracker_crud_dashboard_and_role_matrix(client: TestClient):
     ).json()
 
     client.post("/api/auth/logout")
-    rp = client.post(
-        "/api/auth/register",
-        json={
-            "email": "mom@example.com",
-            "password": "Password123!",
-            "full_name": "Mom",
-            "role": "Parent",
-        },
+    auth_p = register_and_login(
+        client, db_session, "mom@example.com", "Password123!", "Mom", role="Parent"
     )
-    hp = {"X-CSRF-Token": rp.json()["csrf_token"]}
+    hp = {"X-CSRF-Token": auth_p["csrf_token"]}
     client.post("/api/invites/accept", json={"token": inv["invite_token"]}, headers=hp)
 
     # Parent can create a task

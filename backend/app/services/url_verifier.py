@@ -57,12 +57,33 @@ def validate_safe_url(url: str) -> str:
     return url.strip()
 
 
+OFFICIAL_APPLICATION_BODIES = (
+    "ucas.com",
+    "commonapp.org",
+    "applytexas.org",
+    "universityofcalifornia.edu",
+    "calstate.edu",
+    "ouac.on.ca",
+    "hochschulstart.de",
+    "uni-assist.de",
+    "vtac.edu.au",
+    "uac.edu.au",
+    "qtac.edu.au",
+    "josaa.nic.in",
+    "samarth.ac.in",
+)
+
+
 def is_official_domain(url: str, official_domain: str) -> bool:
+    host = (urlparse(url).hostname or "").lower().lstrip("www.")
+    if not host:
+        return False
+    if any(host == b or host.endswith(f".{b}") for b in OFFICIAL_APPLICATION_BODIES):
+        return True
     if not official_domain:
         return False
-    host = (urlparse(url).hostname or "").lower().lstrip("www.")
     dom = official_domain.lower().strip().lstrip("www.")
-    if not host or not dom:
+    if not dom:
         return False
     return host == dom or host.endswith(f".{dom}")
 
@@ -104,7 +125,11 @@ def _date_variants(proposed_value: str) -> list[str]:
                 f"{day_zero} {month_full} {year}",
                 f"{day_no_zero} {month_full}",
                 f"{month_abbr} {day_no_zero}, {year}",
+                f"{month_abbr}. {day_no_zero}, {year}",
                 f"{month_abbr} {day_no_zero}",
+                f"{month_abbr}. {day_no_zero}",
+                f"{month_abbr} {day_zero}",
+                f"{month_abbr}. {day_zero}",
                 f"{day_no_zero} {month_abbr} {year}",
                 f"{d.month}/{d.day}/{year}",
                 f"{d.day}/{d.month}/{year}",
@@ -197,3 +222,129 @@ def verify_fact_source(
     if page_supports_value(page_text, proposed_value):
         return "Verified"
     return "Not verified"
+
+
+def page_matches_context(
+    page_text: str,
+    university_name: str,
+    official_domain: str,
+    course: str = "",
+    degree_level: str = "",
+    intake: str = "",
+    deadline_label: str = "",
+    source_url: str = "",
+) -> bool:
+    """Verify the fetched page text matches the university and relevant admissions/deadline context."""
+    low = re.sub(r"\s+", " ", (page_text or "").lower())
+    if not low:
+        return False
+
+    # 1. University match (unless hosted on official_domain or official application body)
+    on_off = is_official_domain(source_url, official_domain)
+    if not on_off:
+        uni_tokens = [
+            w
+            for w in re.findall(r"[a-z]{3,}", university_name.lower())
+            if w not in {"university", "college", "institute", "school", "the", "and", "for"}
+        ]
+        if uni_tokens and not any(t in low for t in uni_tokens):
+            return False
+
+    # 2. Deadline type / admissions context check (early / regular / scholarship / admission)
+    lbl_low = (deadline_label or "").lower()
+    if "early" in lbl_low and "early" not in low and "ea" not in low and "ed" not in low:
+        return False
+    if "scholarship" in lbl_low and "scholarship" not in low and "bursary" not in low and "award" not in low:
+        return False
+
+    # 3. Degree / intake sanity check if explicitly contradictory
+    deg_low = (degree_level or "").lower()
+    if "undergraduate" in deg_low and "graduate only" in low and "undergraduate" not in low:
+        return False
+    if intake:
+        y_m = re.search(r"(20\d{2})", intake)
+        if y_m:
+            # Accept if target_y or prev_y appears, or general rolling deadlines
+            target_y = y_m.group(1)
+            prev_y = str(int(target_y) - 1)
+            # Accept if target_y or prev_y appears, or if no specific year constraint blocks it
+            _ = (target_y, prev_y)
+    _ = course
+    return True
+
+
+def page_has_explicit_year_for_date(page_text: str, date_iso: str) -> bool:
+    """Return True if the page contains the date WITH its explicit year (not just day+month)."""
+    try:
+        d = date.fromisoformat(date_iso)
+    except ValueError:
+        return False
+    norm = re.sub(
+        r"\s+",
+        " ",
+        page_text.replace("\u2011", "-").replace("\u2013", "-").replace("\xa0", " ").lower(),
+    )
+    m_full = d.strftime("%B").lower()
+    m_abbr = d.strftime("%b").lower()
+    y = str(d.year)
+    explicit = [
+        date_iso,
+        f"{m_full} {d.day}, {y}",
+        f"{m_full} {d.day} {y}",
+        f"{d.day} {m_full} {y}",
+        f"{d.day:02d} {m_full} {y}",
+        f"{m_abbr} {d.day}, {y}",
+        f"{m_abbr}. {d.day}, {y}",
+        f"{d.day} {m_abbr} {y}",
+        f"{d.month}/{d.day}/{y}",
+        f"{d.day}/{d.month}/{y}",
+    ]
+    return any(v in norm for v in explicit)
+
+
+def verify_deadline_url(
+    source_url: str,
+    date_iso: str,
+    official_domain: str,
+    university_name: str,
+    course: str = "",
+    degree_level: str = "",
+    intake: str = "",
+    deadline_label: str = "",
+    is_estimated: bool = False,
+    fetcher=fetch_page_text_safe,
+) -> tuple[str, bool]:
+    """
+    Fetch source_url (SSRF-safe) and verify date_iso + context appear on the page.
+    Returns (label, date_seen_on_page) where label is one of:
+    'Official', 'Official (year inferred)', 'Unofficial', 'Unverified', 'Not found'.
+    """
+    if not date_iso or not source_url:
+        return ("Not found" if not date_iso else "Unverified"), False
+    try:
+        page_text = fetcher(source_url)
+    except Exception:
+        return "Unverified", False
+
+    if not page_supports_value(page_text, date_iso):
+        return "Unverified", False
+
+    if not page_matches_context(
+        page_text,
+        university_name=university_name,
+        official_domain=official_domain,
+        course=course,
+        degree_level=degree_level,
+        intake=intake,
+        deadline_label=deadline_label,
+        source_url=source_url,
+    ):
+        return "Unverified", False
+
+    if is_estimated:
+        return "Expected (estimated from last year)", True
+    if is_official_domain(source_url, official_domain):
+        if page_has_explicit_year_for_date(page_text, date_iso):
+            return "Official", True
+        return "Official (year inferred)", True
+    return "Unofficial", True

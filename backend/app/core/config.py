@@ -41,9 +41,21 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     cors_origins: str = "http://localhost:3000"
 
-    # Login rate limiting
+    # Login & signup rate limiting
     login_rate_limit_max_attempts: int = 5
     login_rate_limit_window_seconds: int = 300
+    signup_rate_limit_max_attempts: int = 5
+    signup_rate_limit_window_seconds: int = 300
+
+    # Admin & SMTP Email
+    admin_email: str = ""
+    admin_password: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    app_url: str = "http://localhost:3000"
 
     # AI Provider
     ai_provider: str = "openai"

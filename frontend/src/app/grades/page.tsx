@@ -10,7 +10,16 @@ import { useActiveStudent } from "@/lib/useActiveStudent";
 const GRADE_OPTIONS: GradeValue[] = ["", "A*", "A", "B", "C", "D", "E", "U"];
 
 export default function GradesPage() {
-  const { user, students, activeStudent, selectStudent, loading } = useActiveStudent(true);
+  const {
+    user,
+    students,
+    activeStudent,
+    selectStudent,
+    colleges: allColleges,
+    activeCollegeId,
+    selectCollege,
+    loading,
+  } = useActiveStudent(true);
   const [items, setItems] = useState<GradeItem[]>([]);
   const [colleges, setColleges] = useState<CollegeItem[]>([]);
   const [busy, setBusy] = useState(false);
@@ -30,8 +39,8 @@ export default function GradesPage() {
     setError(null);
     try {
       const [gList, cList] = await Promise.all([
-        trackerApi.listGrades(activeStudent.id),
-        trackerApi.listColleges(activeStudent.id),
+        trackerApi.listGrades(activeStudent.id, activeCollegeId || undefined),
+        trackerApi.listColleges(activeStudent.id, activeCollegeId || undefined),
       ]);
       setItems(gList);
       setColleges(cList);
@@ -40,7 +49,7 @@ export default function GradesPage() {
     } finally {
       setBusy(false);
     }
-  }, [activeStudent]);
+  }, [activeStudent, activeCollegeId]);
 
   useEffect(() => {
     load();
@@ -105,6 +114,9 @@ export default function GradesPage() {
       students={students}
       activeStudent={activeStudent}
       onSelectStudent={selectStudent}
+      colleges={allColleges}
+      activeCollegeId={activeCollegeId}
+      onSelectCollege={selectCollege}
     >
       <div className="space-y-6">
         <div className="flex items-center justify-between border-b-2 border-[#000000] pb-3">

@@ -8,7 +8,17 @@ import type { ExcelCommitResponse, ExcelPreviewResponse, StudentFileItem } from 
 import { useActiveStudent } from "@/lib/useActiveStudent";
 
 export default function ImportExportPage() {
-  const { user, students, activeStudent, selectStudent, loading, reload } = useActiveStudent(true);
+  const {
+    user,
+    students,
+    activeStudent,
+    selectStudent,
+    colleges,
+    activeCollegeId,
+    selectCollege,
+    loading,
+    reload,
+  } = useActiveStudent(true);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ExcelPreviewResponse | null>(null);
   const [commitResult, setCommitResult] = useState<ExcelCommitResponse | null>(null);
@@ -103,6 +113,9 @@ export default function ImportExportPage() {
       students={students}
       activeStudent={activeStudent}
       onSelectStudent={selectStudent}
+      colleges={colleges}
+      activeCollegeId={activeCollegeId}
+      onSelectCollege={selectCollege}
     >
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b-2 border-[#000000] pb-3">
@@ -114,7 +127,7 @@ export default function ImportExportPage() {
           </div>
           {activeStudent && (
             <a
-              href={excelApi.exportUrl(activeStudent.id)}
+              href={excelApi.exportUrl(activeStudent.id, activeCollegeId || undefined)}
               className="inline-flex items-center gap-2 border-2 border-[#000000] bg-[#C9A227] hover:bg-[#000000] hover:text-[#FFFFFF] px-4 py-2 text-sm font-bold no-underline"
             >
               <Download className="w-4 h-4" aria-hidden="true" />

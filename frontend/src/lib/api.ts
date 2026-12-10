@@ -1,5 +1,9 @@
 import type {
   AddToTrackerResponse,
+  AdminAuditLogItem,
+  AdminEmailLogItem,
+  AdminStudentDetail,
+  AdminStudentListItem,
   AICallLogItem,
   AIResearchRun,
   AuthResponse,
@@ -41,6 +45,34 @@ export class ApiError extends Error {
   }
 }
 
+function formatApiErrorDetail(raw: unknown, status: number): string {
+  if (typeof raw === "string" && raw.trim()) {
+    return raw;
+  }
+  if (Array.isArray(raw) && raw.length > 0) {
+    const parts = raw.map((item) => {
+      if (typeof item === "string") return item;
+      if (typeof item === "object" && item !== null) {
+        const obj = item as { loc?: unknown[]; msg?: unknown };
+        const msg = String(obj.msg || "Invalid value").replace(/^Value error,\s*/i, "");
+        const loc = Array.isArray(obj.loc)
+          ? obj.loc.filter((p) => p !== "body").map(String).join(".")
+          : "";
+        return loc ? `${loc}: ${msg}` : msg;
+      }
+      return String(item);
+    });
+    return parts.join("; ");
+  }
+  if (typeof raw === "object" && raw !== null) {
+    const obj = raw as { message?: unknown; msg?: unknown };
+    if (obj.message) return String(obj.message);
+    if (obj.msg) return String(obj.msg);
+    return JSON.stringify(raw);
+  }
+  return `Request failed with status ${status}`;
+}
+
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method || "GET").toUpperCase();
   const headers = new Headers(options.headers || {});
@@ -77,11 +109,11 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   }
 
   if (!res.ok) {
-    const detail =
+    const rawDetail =
       typeof data === "object" && data !== null && "detail" in data
-        ? String((data as { detail: unknown }).detail)
-        : `Request failed with status ${res.status}`;
-    throw new ApiError(detail, res.status);
+        ? (data as { detail: unknown }).detail
+        : undefined;
+    throw new ApiError(formatApiErrorDetail(rawDetail, res.status), res.status);
   }
 
   return data as T;
@@ -92,6 +124,7 @@ export const authApi = {
     email: string;
     password: string;
     full_name: string;
+    phone: string;
     role: RegisterRole;
   }) =>
     apiFetch<AuthResponse>("/api/auth/register", {
@@ -143,13 +176,19 @@ export const studentsApi = {
     }),
 };
 
+function withCollegeQuery(path: string, collegeId?: string): string {
+  if (!collegeId) return path;
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}college_id=${encodeURIComponent(collegeId)}`;
+}
+
 export const trackerApi = {
-  dashboard: (studentId: string) =>
-    apiFetch<DashboardData>(`/api/students/${studentId}/dashboard`),
+  dashboard: (studentId: string, collegeId?: string) =>
+    apiFetch<DashboardData>(withCollegeQuery(`/api/students/${studentId}/dashboard`, collegeId)),
 
   // Milestones
-  listMilestones: (studentId: string) =>
-    apiFetch<Milestone[]>(`/api/students/${studentId}/milestones`),
+  listMilestones: (studentId: string, collegeId?: string) =>
+    apiFetch<Milestone[]>(withCollegeQuery(`/api/students/${studentId}/milestones`, collegeId)),
   createMilestone: (studentId: string, payload: Partial<Milestone>) =>
     apiFetch<Milestone>(`/api/students/${studentId}/milestones`, {
       method: "POST",
@@ -164,8 +203,8 @@ export const trackerApi = {
     apiFetch<void>(`/api/students/${studentId}/milestones/${id}`, { method: "DELETE" }),
 
   // Tasks
-  listTasks: (studentId: string) =>
-    apiFetch<TaskItem[]>(`/api/students/${studentId}/tasks`),
+  listTasks: (studentId: string, collegeId?: string) =>
+    apiFetch<TaskItem[]>(withCollegeQuery(`/api/students/${studentId}/tasks`, collegeId)),
   createTask: (studentId: string, payload: Partial<TaskItem>) =>
     apiFetch<TaskItem>(`/api/students/${studentId}/tasks`, {
       method: "POST",
@@ -180,8 +219,8 @@ export const trackerApi = {
     apiFetch<void>(`/api/students/${studentId}/tasks/${id}`, { method: "DELETE" }),
 
   // Deadlines
-  listDeadlines: (studentId: string) =>
-    apiFetch<DeadlineItem[]>(`/api/students/${studentId}/deadlines`),
+  listDeadlines: (studentId: string, collegeId?: string) =>
+    apiFetch<DeadlineItem[]>(withCollegeQuery(`/api/students/${studentId}/deadlines`, collegeId)),
   createDeadline: (studentId: string, payload: Partial<DeadlineItem>) =>
     apiFetch<DeadlineItem>(`/api/students/${studentId}/deadlines`, {
       method: "POST",
@@ -196,8 +235,8 @@ export const trackerApi = {
     apiFetch<void>(`/api/students/${studentId}/deadlines/${id}`, { method: "DELETE" }),
 
   // Colleges
-  listColleges: (studentId: string) =>
-    apiFetch<CollegeItem[]>(`/api/students/${studentId}/colleges`),
+  listColleges: (studentId: string, collegeId?: string) =>
+    apiFetch<CollegeItem[]>(withCollegeQuery(`/api/students/${studentId}/colleges`, collegeId)),
   createCollege: (studentId: string, payload: Partial<CollegeItem>) =>
     apiFetch<CollegeItem>(`/api/students/${studentId}/colleges`, {
       method: "POST",
@@ -212,8 +251,8 @@ export const trackerApi = {
     apiFetch<void>(`/api/students/${studentId}/colleges/${id}`, { method: "DELETE" }),
 
   // Grades
-  listGrades: (studentId: string) =>
-    apiFetch<GradeItem[]>(`/api/students/${studentId}/grades`),
+  listGrades: (studentId: string, collegeId?: string) =>
+    apiFetch<GradeItem[]>(withCollegeQuery(`/api/students/${studentId}/grades`, collegeId)),
   createGrade: (studentId: string, payload: Partial<GradeItem>) =>
     apiFetch<GradeItem>(`/api/students/${studentId}/grades`, {
       method: "POST",
@@ -228,8 +267,10 @@ export const trackerApi = {
     apiFetch<void>(`/api/students/${studentId}/grades/${id}`, { method: "DELETE" }),
 
   // Weekly Reviews
-  listWeeklyReviews: (studentId: string) =>
-    apiFetch<WeeklyReviewItem[]>(`/api/students/${studentId}/weekly-reviews`),
+  listWeeklyReviews: (studentId: string, collegeId?: string) =>
+    apiFetch<WeeklyReviewItem[]>(
+      withCollegeQuery(`/api/students/${studentId}/weekly-reviews`, collegeId)
+    ),
   createWeeklyReview: (studentId: string, payload: Partial<WeeklyReviewItem>) =>
     apiFetch<WeeklyReviewItem>(`/api/students/${studentId}/weekly-reviews`, {
       method: "POST",
@@ -369,12 +410,13 @@ export const excelApi = {
       body: fd,
     });
   },
-  exportUrl: (studentId: string) => `/api/students/${studentId}/excel/export`,
+  exportUrl: (studentId: string, collegeId?: string) =>
+    withCollegeQuery(`/api/students/${studentId}/excel/export`, collegeId),
 };
 
 export const remindersApi = {
-  list: (studentId: string) =>
-    apiFetch<ReminderItem[]>(`/api/students/${studentId}/reminders`),
+  list: (studentId: string, collegeId?: string) =>
+    apiFetch<ReminderItem[]>(withCollegeQuery(`/api/students/${studentId}/reminders`, collegeId)),
   markRead: (studentId: string, notificationId: string) =>
     apiFetch<ReminderItem>(`/api/students/${studentId}/reminders/${notificationId}/read`, {
       method: "POST",
@@ -399,4 +441,37 @@ export const filesApi = {
     apiFetch<void>(`/api/students/${studentId}/files/${fileId}`, {
       method: "DELETE",
     }),
+};
+
+export const adminApi = {
+  listStudents: (q = "", status = "") => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (status) params.set("status", status);
+    const qs = params.toString();
+    return apiFetch<AdminStudentListItem[]>(`/api/admin/students${qs ? `?${qs}` : ""}`);
+  },
+  getStudent: (userId: string) => apiFetch<AdminStudentDetail>(`/api/admin/students/${userId}`),
+  grant: (userId: string) =>
+    apiFetch<{ id: string; approval_status: string; email_status: string; email_error: string }>(
+      `/api/admin/students/${userId}/grant`,
+      { method: "POST" }
+    ),
+  revoke: (userId: string) =>
+    apiFetch<{ id: string; approval_status: string; email_status: string; email_error: string }>(
+      `/api/admin/students/${userId}/revoke`,
+      { method: "POST" }
+    ),
+  deleteStudent: (userId: string) =>
+    apiFetch<{ deleted: boolean; id: string; email: string }>(
+      `/api/admin/students/${userId}`,
+      { method: "DELETE" }
+    ),
+  auditLogs: () => apiFetch<AdminAuditLogItem[]>("/api/admin/audit-logs"),
+  emailLogs: () => apiFetch<AdminEmailLogItem[]>("/api/admin/email-logs"),
+  resendEmail: (logId: string) =>
+    apiFetch<{ id: string; status: string; error_message: string; sent_at_ist: string | null }>(
+      `/api/admin/email-logs/${logId}/resend`,
+      { method: "POST" }
+    ),
 };

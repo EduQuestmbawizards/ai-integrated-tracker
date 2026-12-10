@@ -15,7 +15,7 @@ from openai.types.responses import WebSearchToolParam
 from app.core.config import get_settings
 from app.schemas.ai import AIResearchStructuredOutput, UniversityCandidate
 
-SCHEMA_VERSION = "v1"
+SCHEMA_VERSION = "v2"
 
 
 @dataclass
@@ -93,12 +93,63 @@ def _build_research_prompt(
     )
 
 
+def _repair_truncated_json(cleaned: str) -> dict | None:
+    """Best-effort recovery when a model truncates JSON mid-array/object."""
+    start = cleaned.find("{")
+    if start == -1:
+        return None
+    s = cleaned[start:]
+
+    stack: list[str] = []
+    in_str = False
+    esc = False
+    last_good_positions: list[tuple[int, list[str]]] = []
+
+    for i, ch in enumerate(s):
+        if esc:
+            esc = False
+            continue
+        if in_str:
+            if ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch == "}" and stack and stack[-1] == "{":
+            stack.pop()
+            last_good_positions.append((i + 1, list(stack)))
+        elif ch == "]" and stack and stack[-1] == "[":
+            stack.pop()
+            last_good_positions.append((i + 1, list(stack)))
+
+    # Try cutting at progressively earlier complete object/array boundaries
+    for pos, rem_stack in reversed(last_good_positions):
+        snippet = re.sub(r",\s*$", "", s[:pos].rstrip())
+        # If the next closing bracket expects an object key/value or array element, remove dangling comma
+        closing = "".join("}" if c == "{" else "]" for c in reversed(rem_stack))
+        candidate = re.sub(r",\s*([}\]])", r"\1", snippet + closing)
+        try:
+            parsed = json.loads(candidate, strict=False)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
 def _extract_json_object(text: str) -> dict:
     cleaned = text.strip()
     fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
     if fence_match:
         cleaned = fence_match.group(1)
     else:
+        # Handle opening fence without closing fence (truncated output)
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
         brace_match = re.search(r"(\{.*\})", cleaned, flags=re.DOTALL)
         if brace_match:
             cleaned = brace_match.group(1)
@@ -107,15 +158,19 @@ def _extract_json_object(text: str) -> dict:
     try:
         return json.loads(cleaned, strict=False)
     except json.JSONDecodeError:
-        # Fallback: extract individual item objects if outer array had a minor syntax glitch
-        items: list[dict] = []
-        for m in re.finditer(r"\{[^{}]*\"label\"[^{}]*\}", cleaned, flags=re.DOTALL):
-            try:
-                items.append(json.loads(re.sub(r",\s*\}", "}", m.group(0)), strict=False))
-            except json.JSONDecodeError:
-                continue
-        if items:
-            return {"summary_note": "", "items": items}
+        repaired = _repair_truncated_json(cleaned)
+        if repaired is not None:
+            return repaired
+        # Fallback: extract individual item objects only for single-section payloads
+        if '"sections"' not in cleaned:
+            items: list[dict] = []
+            for m in re.finditer(r"\{[^{}]*\"label\"[^{}]*\}", cleaned, flags=re.DOTALL):
+                try:
+                    items.append(json.loads(re.sub(r",\s*\}", "}", m.group(0)), strict=False))
+                except json.JSONDecodeError:
+                    continue
+            if items:
+                return {"summary_note": "", "items": items}
         raise
 
 
@@ -171,8 +226,11 @@ class OpenAIResearchAdapter:
         self, query: str, country_hint: str
     ) -> list[UniversityCandidate]:
         prompt = (
-            f"Find up to 5 real universities anywhere in the world matching '{query}' "
+            f"Find up to 6 real universities anywhere in the world matching '{query}' "
             f"(optional country hint: '{country_hint or 'worldwide'}'). "
+            "If the query matches a multi-campus university system (like 'University of Colorado', "
+            "'University of California', 'University of Texas'), list each major campus separately "
+            "(e.g. Boulder, Denver, Colorado Springs, Anschutz). "
             "Do NOT require exact spelling: handle typos, misspellings, phonetic variants, "
             "and short names/abbreviations (e.g., 'standford' -> Stanford, 'oxfrod' -> Oxford). "
             'Return ONLY JSON: {"candidates": [{"canonical_name": "...", '
@@ -239,8 +297,11 @@ class GeminiResearchAdapter:
         self, query: str, country_hint: str
     ) -> list[UniversityCandidate]:
         prompt = (
-            f"Find up to 5 real universities anywhere in the world matching '{query}' "
+            f"Find up to 6 real universities anywhere in the world matching '{query}' "
             f"(optional country hint: '{country_hint or 'worldwide'}'). "
+            "If the query matches a multi-campus university system (like 'University of Colorado', "
+            "'University of California', 'University of Texas'), list each major campus separately "
+            "(e.g. Boulder, Denver, Colorado Springs, Anschutz). "
             "Do NOT require exact spelling: handle typos, misspellings, phonetic variants, "
             "and short names/abbreviations (e.g., 'standford' -> Stanford, 'oxfrod' -> Oxford). "
             'Return ONLY JSON: {"candidates": [{"canonical_name": "...", '
@@ -319,8 +380,11 @@ class GroqResearchAdapter:
         self, query: str, country_hint: str
     ) -> list[UniversityCandidate]:
         prompt = (
-            f"Find up to 5 real universities anywhere in the world matching '{query}' "
+            f"Find up to 6 real universities anywhere in the world matching '{query}' "
             f"(optional country hint: '{country_hint or 'worldwide'}'). "
+            "If the query matches a multi-campus university system (like 'University of Colorado', "
+            "'University of California', 'University of Texas'), list each major campus separately "
+            "(e.g. Boulder, Denver, Colorado Springs, Anschutz). "
             "Do NOT require exact spelling: handle typos, misspellings, phonetic variants, "
             "and short names/abbreviations (e.g., 'standford' -> Stanford, 'oxfrod' -> Oxford). "
             'Return ONLY JSON: {"candidates": [{"canonical_name": "...", '

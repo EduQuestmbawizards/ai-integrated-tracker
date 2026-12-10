@@ -14,6 +14,7 @@ from app.core.security import (
 from app.db.session import get_db
 from app.models.models import User
 from app.schemas.auth import AuthResponse, LoginRequest, RegisterRequest, UserResponse
+from app.services.email_service import send_and_log_email
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -59,9 +60,23 @@ def get_csrf(response: Response) -> dict[str, str]:
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def register(
     payload: RegisterRequest,
-    response: Response,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
+    settings = get_settings()
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = login_rate_limiter.check_and_record(
+        f"signup:ip:{client_ip}",
+        max_attempts=settings.signup_rate_limit_max_attempts,
+        window_seconds=settings.signup_rate_limit_window_seconds,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many signup attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     email_norm = payload.email.lower().strip()
     existing = db.scalar(select(User).where(User.email == email_norm))
     if existing:
@@ -75,15 +90,22 @@ def register(
         password_hash=hash_password(payload.password),
         full_name=payload.full_name.strip(),
         role=payload.role,
+        phone=payload.phone,
+        approval_status="pending",
+        is_active=True,
     )
     db.add(user)
     db.commit()
     db.refresh(user)
 
-    token = create_access_token(user.id, user.email, user.role)
-    csrf = generate_csrf_token()
-    _set_auth_cookies(response, token, csrf)
-    return AuthResponse(user=UserResponse.model_validate(user), csrf_token=csrf)
+    send_and_log_email(db, "signup_welcome", user)
+    send_and_log_email(db, "admin_new_signup", user)
+
+    return AuthResponse(
+        user=UserResponse.model_validate(user),
+        csrf_token="",
+        message="Welcome! Our admin will contact you shortly regarding access.",
+    )
 
 
 @router.post("/login", response_model=AuthResponse)
@@ -117,10 +139,16 @@ def login(
             detail="Invalid email or password",
         )
 
-    if not user.is_active:
+    if not user.is_active or user.approval_status == "revoked":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is disabled",
+            detail="Your access has been revoked. Please contact the administrator.",
+        )
+
+    if user.approval_status != "approved":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Welcome! Our admin will contact you shortly regarding access.",
         )
 
     login_rate_limiter.reset(f"login:email:{email_norm}")

@@ -8,7 +8,17 @@ import type { AICallLogItem, MemberItem, UserRole } from "@/lib/types";
 import { useActiveStudent } from "@/lib/useActiveStudent";
 
 export default function SettingsPage() {
-  const { user, students, activeStudent, selectStudent, loading, reload } = useActiveStudent(true);
+  const {
+    user,
+    students,
+    activeStudent,
+    selectStudent,
+    colleges,
+    activeCollegeId,
+    selectCollege,
+    loading,
+    reload,
+  } = useActiveStudent(true);
   const [members, setMembers] = useState<MemberItem[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,6 +109,9 @@ export default function SettingsPage() {
       students={students}
       activeStudent={activeStudent}
       onSelectStudent={selectStudent}
+      colleges={colleges}
+      activeCollegeId={activeCollegeId}
+      onSelectCollege={selectCollege}
     >
       <div className="space-y-6">
         <h1 className="text-2xl font-bold border-b-2 border-[#000000] pb-3">

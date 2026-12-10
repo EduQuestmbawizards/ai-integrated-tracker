@@ -27,9 +27,18 @@ from app.services.ai_provider import (
     get_ai_adapter,
 )
 from app.services.calculations import compute_deadline_timing
-from app.services.url_verifier import is_official_domain, verify_fact_source
+from app.services.cycle_dates import (
+    build_cycle_dates_pair,
+    derive_deadline_year_for_month,
+    roll_previous_to_upcoming,
+)
+from app.services.url_verifier import (
+    is_official_domain,
+    verify_deadline_url,
+    verify_fact_source,
+)
 
-SEARCH_SCHEMA_VERSION = "search-v1"
+SEARCH_SCHEMA_VERSION = "search-v3"
 
 SECTION_INSTRUCTIONS: dict[SearchSectionName, str] = {
     "overview": (
@@ -46,15 +55,13 @@ SECTION_INSTRUCTIONS: dict[SearchSectionName, str] = {
         "LOR count, SOP/essays, resume/CV, portfolio/audition, transcripts, and credential evaluation (WES etc.)."
     ),
     "deadlines": (
-        "Find ALL admission start dates, application rounds (EA, ED, RD, Priority, UCAS, etc.), "
-        "financial aid deadlines, and scholarship deadlines. Include: (1) current cycle dates "
-        "(even if recently passed), (2) upcoming dates, and (3) next cycle dates. "
-        "If an official date is confirmed on the university's official site, set official_date (YYYY-MM-DD) "
-        "and is_estimated=false. If the official date for the target cycle is NOT published yet, ALWAYS "
-        "provide expected_date (YYYY-MM-DD) based on last cycle's record or unofficial source, "
-        "set is_estimated=true, and set estimate_basis. At least one of official_date or "
-        "expected_date MUST be filled for every deadline. "
-        "Also include due_time (HH:MM) and IANA source_timezone ONLY if explicitly stated."
+        "Find ALL application deadlines (EA, ED, RD, Priority, UCAS, etc.), financial aid deadlines, "
+        "scholarship deadlines, and application opening dates (label as 'Application Opening'). "
+        "CRITICAL YEAR RULE: The student's intake (e.g. Fall 2027) is the INTAKE, NOT the deadline year. "
+        "For Fall 2027 intake, Aug-Dec deadlines are in 2026 (e.g. Nov 15, 2026) and Jan-Jul deadlines "
+        "are in 2027 (e.g. Jan 15, 2027). Previous cycle (Fall 2026) is 1 year earlier. "
+        "For UK universities, also check ucas.com. Include BOTH previous cycle AND target cycle dates. "
+        "Search official pages FIRST; if not listed, check trusted portals with exact source_url."
     ),
     "cost": (
         "Find official annual and full-course costs: tuition, mandatory fees, housing, food/meals, "
@@ -78,6 +85,44 @@ SECTION_INSTRUCTIONS: dict[SearchSectionName, str] = {
 }
 
 
+_UNRELATED_DATE_PREFIX = re.compile(
+    r"(updated|last\s+updated|published|posted|copyright|©|event|webinar|"
+    r"info\s+session|open\s+house|tour|checked|visited)\s*[:\-]?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _extract_iso_date_from_text(text: str) -> str | None:
+    s = (text or "").strip()
+    if not s or s.lower() == "not found":
+        return None
+    found: set[str] = set()
+    for m_iso in re.finditer(r"\b(20\d{2}-\d{2}-\d{2})\b", s):
+        prefix = s[max(0, m_iso.start() - 25) : m_iso.start()]
+        if _UNRELATED_DATE_PREFIX.search(prefix):
+            continue
+        found.add(m_iso.group(1))
+    for fmt in ("%B %d, %Y", "%b %d, %Y", "%d %B %Y", "%d %b %Y"):
+        for m_txt in re.finditer(
+            r"\b(?:[A-Za-z]+\s+\d{1,2},\s+20\d{2}|\d{1,2}\s+[A-Za-z]+\s+20\d{2})\b",
+            s,
+        ):
+            prefix = s[max(0, m_txt.start() - 25) : m_txt.start()]
+            if _UNRELATED_DATE_PREFIX.search(prefix):
+                continue
+            try:
+                found.add(datetime.strptime(m_txt.group(0), fmt).date().isoformat())
+            except ValueError:
+                continue
+    # Only return if there is a single unambiguous date
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def _is_opening_label(label: str) -> bool:
+    low = (label or "").lower()
+    return any(k in low for k in ("open", "opens", "start date", "application start", "launch"))
+
+
 def _safe_float(val: object) -> float | None:
     if val is None or isinstance(val, bool):
         return None
@@ -89,20 +134,9 @@ def _safe_float(val: object) -> float | None:
 
 
 def _next_future_cycle_date(d_obj: date, today_d: date, adjust_weekday: bool = True) -> date:
-    """Advance a past date by +1 year increments until >= today_d, adjusting weekends to nearest weekday."""
-    cur = d_obj
-    while cur < today_d:
-        try:
-            cur = cur.replace(year=cur.year + 1)
-        except ValueError:
-            cur = cur.replace(year=cur.year + 1, day=28)
-    if adjust_weekday:
-        if cur.weekday() == 5:  # Saturday -> Friday (or Monday if Friday < today_d)
-            fri = cur - timedelta(days=1)
-            cur = fri if fri >= today_d else cur + timedelta(days=2)
-        elif cur.weekday() == 6:  # Sunday -> Monday
-            cur = cur + timedelta(days=1)
-    return cur
+    """Roll a previous-cycle date forward by +1 year once (never double-roll), adjusting weekends."""
+    _ = today_d
+    return roll_previous_to_upcoming(d_obj, adjust_weekday=adjust_weekday)
 
 
 def validate_university_match(
@@ -172,9 +206,10 @@ def _build_section_prompt(req: SearchSectionRequest) -> str:
         f"Curriculum: {req.curriculum} ({req.grades_summary or 'not specified'})\n\n"
         f"Task: {instr}\n\n"
         "RULES (STRICT ANTI-HALLUCINATION):\n"
-        "- You MUST run web_search first and rely ONLY on official pages returned by web_search.\n"
+        "- You MUST run web_search first. Prefer official university pages, and fall back to trusted "
+        "admissions/education portals if the official page lacks the date.\n"
         "- NEVER guess or invent dates, fees, or URLs from memory.\n"
-        "- Every non-'Not found' item MUST include the exact source_url from web_search.\n"
+        "- Every non-'Not found' item MUST include the exact direct source_url from web_search.\n"
         "- If not found in web_search results, set value to 'Not found' and set official_page_to_check.\n"
         "- If only last year's figure exists, set is_estimated=true, label academic_year, "
         "and set estimate_basis.\n"
@@ -195,6 +230,7 @@ def _build_section_prompt(req: SearchSectionRequest) -> str:
 
 
 def run_search_section(req: SearchSectionRequest, db: Session) -> SearchSectionResponse:
+    intake = req.intake
     settings = get_settings()
     provider_name = settings.ai_provider.strip().lower()
     if provider_name == "groq":
@@ -222,10 +258,10 @@ def run_search_section(req: SearchSectionRequest, db: Session) -> SearchSectionR
     citations: list[str] = []
     raw_text = "{}"
 
-    # External scholarships & FX rate may need non-university official domains
+    # Allow secondary sources for scholarships, cost, and deadlines fallback
     restrict_domain = (
         req.official_domain
-        if req.official_domain and req.section not in ("scholarships", "cost")
+        if req.official_domain and req.section not in ("scholarships", "cost", "deadlines")
         else ""
     )
 
@@ -258,14 +294,15 @@ def run_search_section(req: SearchSectionRequest, db: Session) -> SearchSectionR
                     model=groq_m,
                     messages=[{"role": "user", "content": prompt}],
                     tools=[{"type": "browser_search"}],
-                    max_completion_tokens=1800,
+                    max_completion_tokens=2800,
                 )
                 msg = response.choices[0].message
                 model_name = groq_m
                 break
             except Exception as exc:
                 last_exc = exc
-                if "429" in str(exc) or "rate_limit" in str(exc).lower():
+                err_low = str(exc).lower()
+                if "429" in err_low or "rate_limit" in err_low or "tool_use_failed" in err_low:
                     continue
                 raise
         if msg is None:
@@ -321,43 +358,94 @@ def run_search_section(req: SearchSectionRequest, db: Session) -> SearchSectionR
         off_d_raw = raw_item.get("official_date")
         exp_d_raw = raw_item.get("expected_date")
         due_d_str = raw_item.get("due_date") or off_d_raw or exp_d_raw
+        if not due_d_str and val.strip().lower() != "not found":
+            due_d_str = _extract_iso_date_from_text(val)
         due_t_str = raw_item.get("due_time")
         tz_str = raw_item.get("source_timezone")
 
         # Determine source_tag and guarantee at least one of official_date / expected_date when a date exists
         on_official_domain = is_official_domain(src_url, req.official_domain)
-        if is_est:
-            source_tag = "Expected (Past Record)"
+        if req.section in ("deadlines", "scholarships") and due_d_str:
+            norm_check_d = str(due_d_str).replace("\u2011", "-")
+            lbl_tag, seen_on_page = verify_deadline_url(
+                source_url=src_url,
+                date_iso=norm_check_d,
+                official_domain=req.official_domain,
+                university_name=req.canonical_name,
+                course=req.course,
+                degree_level=req.degree_level,
+                intake=intake,
+                deadline_label=str(raw_item.get("label") or ""),
+                is_estimated=is_est,
+            )
+            # If AI put wrong year (e.g. 2027-11-15 for Fall 2027 EA), test intake-inferred year
+            if lbl_tag == "Unverified" and not is_est:
+                try:
+                    parsed_d = date.fromisoformat(norm_check_d)
+                    inf_y = derive_deadline_year_for_month(intake, parsed_d.month, "target")
+                    if inf_y != parsed_d.year:
+                        cand_d = parsed_d.replace(year=inf_y).isoformat()
+                        lbl2, seen2 = verify_deadline_url(
+                            source_url=src_url,
+                            date_iso=cand_d,
+                            official_domain=req.official_domain,
+                            university_name=req.canonical_name,
+                            course=req.course,
+                            degree_level=req.degree_level,
+                            intake=intake,
+                            deadline_label=str(raw_item.get("label") or ""),
+                            is_estimated=False,
+                        )
+                        if seen2:
+                            lbl_tag, seen_on_page = lbl2, seen2
+                            due_d_str = cand_d
+                            if off_d_raw:
+                                off_d_raw = cand_d
+                except ValueError:
+                    pass
+
+            source_tag = lbl_tag
+            if lbl_tag in ("Official", "Official (year inferred)") and seen_on_page and not is_est:
+                v_status = "Verified"
+            elif lbl_tag == "Unverified":
+                v_status = "Not verified"
+        elif is_est:
+            source_tag = "Expected (estimated from last year)"
         elif v_status == "Verified" and (on_official_domain or req.section == "scholarships"):
             source_tag = "Official"
         elif on_official_domain:
-            source_tag = "Official (Unverified)"
+            source_tag = "Official"
+        elif src_url:
+            source_tag = "Unofficial"
         else:
-            source_tag = "Unofficial / Unconfirmed"
+            source_tag = "Unverified"
 
         norm_due = str(due_d_str).replace("\u2011", "-") if due_d_str else None
         norm_off = str(off_d_raw).replace("\u2011", "-") if off_d_raw else None
         norm_exp = str(exp_d_raw).replace("\u2011", "-") if exp_d_raw else None
         if norm_due:
-            if source_tag in ("Official", "Official (Unverified)"):
+            if source_tag in ("Official", "Official (year inferred)", "Official (Unverified)"):
                 if not norm_off:
                     norm_off = norm_due
                 # Official date found -> clear expected_date so only Official Date is shown
                 norm_exp = None
-            elif source_tag in ("Expected (Past Record)", "Unofficial / Unconfirmed") and not norm_exp:
+            elif not norm_exp:
                 norm_exp = norm_due
 
         cycle_group: Literal["passed", "current", "next_cycle"] = "next_cycle" if is_est else "current"
         if norm_due:
             try:
                 d_obj = date.fromisoformat(norm_due)
-                if is_est and d_obj < now.date():
+                prev_cycle_y = derive_deadline_year_for_month(intake, d_obj.month, "previous")
+                if is_est and d_obj.year <= prev_cycle_y:
                     d_obj = _next_future_cycle_date(d_obj, now.date())
                     norm_due = d_obj.isoformat()
                     norm_exp = norm_due
                     norm_off = None
                 if not is_est:
-                    cycle_group = "passed" if d_obj < now.date() else "current"
+                    # Only dates from previous cycle year (e.g. Fall 2026) go in "passed";
+                    # passed Fall 2027 dates (e.g. 2026-11-15) stay in "current" (Upcoming, marked Passed).
+                    cycle_group = "passed" if d_obj.year <= prev_cycle_y else "current"
                 if due_t_str and tz_str:
                     ist_dt, _, _ = compute_deadline_timing(d_obj, str(due_t_str), str(tz_str), now)
             except ValueError:
@@ -378,6 +466,29 @@ def run_search_section(req: SearchSectionRequest, db: Session) -> SearchSectionR
                 if item_status == "Not found"
                 else (0.95 if v_status == "Verified" else (0.6 if item_status == "Expected" else 0.5))
             )
+
+        cd_obj = None
+        if norm_due or norm_off or norm_exp:
+            try:
+                p_d = date.fromisoformat(norm_due) if (cycle_group == "passed" and norm_due) else None
+                u_off = date.fromisoformat(norm_off) if (cycle_group != "passed" and norm_off) else None
+                u_exp = date.fromisoformat(norm_exp) if (cycle_group != "passed" and norm_exp) else None
+                cd_obj = build_cycle_dates_pair(
+                    intake=intake,
+                    previous_date=p_d,
+                    upcoming_official_date=u_off,
+                    upcoming_expected_date=u_exp,
+                    upcoming_is_verified=(v_status == "Verified"),
+                    upcoming_reason=est_basis,
+                    due_time=str(due_t_str) if due_t_str else None,
+                    source_timezone=str(tz_str) if tz_str else None,
+                    is_opening_date=_is_opening_label(str(raw_item.get("label") or "")),
+                    source_url=src_url,
+                    source_tag=source_tag,
+                    today=now.date(),
+                )
+            except ValueError:
+                cd_obj = None
 
         items_out.append(
             SearchReportItem(
@@ -415,6 +526,7 @@ def run_search_section(req: SearchSectionRequest, db: Session) -> SearchSectionR
                     if raw_item.get("international_allowed") is not None
                     else None
                 ),
+                cycle_dates=cd_obj,
             )
         )
 
@@ -450,12 +562,12 @@ def run_search_section(req: SearchSectionRequest, db: Session) -> SearchSectionR
                         due_date=next_d,
                         official_date=None,
                         expected_date=next_d,
-                        source_tag="Expected (Past Record)",
+                        source_tag="Expected (estimated from last year)",
                         due_time=it.due_time,
                         source_timezone=it.source_timezone,
                         ist_datetime=None,
                         is_estimated=True,
-                        estimate_basis=f"Projected next cycle from passed {it.due_date}",
+                        estimate_basis=f"Expected (estimated from last year: {it.due_date})",
                         cycle_group="next_cycle",
                         currency=it.currency,
                         amount_original=it.amount_original,
@@ -501,6 +613,7 @@ def _parse_section_items(
     sec_name: SearchSectionName,
     citations: list[str],
     now: datetime,
+    intake: str = "Fall 2027",
 ) -> list[SearchReportItem]:
     items_out: list[SearchReportItem] = []
     for raw_item in raw_items:
@@ -528,42 +641,64 @@ def _parse_section_items(
         off_d_raw = raw_item.get("official_date")
         exp_d_raw = raw_item.get("expected_date")
         due_d_str = raw_item.get("due_date") or off_d_raw or exp_d_raw
+        if not due_d_str and val.strip().lower() != "not found":
+            due_d_str = _extract_iso_date_from_text(val)
         due_t_str = raw_item.get("due_time")
         tz_str = raw_item.get("source_timezone")
 
         on_official_domain = is_official_domain(src_url, req_domain)
-        if is_est:
-            source_tag = "Expected (Past Record)"
+        if sec_name in ("deadlines", "scholarships") and due_d_str:
+            norm_check_d = str(due_d_str).replace("\u2011", "-")
+            lbl_tag, seen_on_page = verify_deadline_url(
+                source_url=src_url,
+                date_iso=norm_check_d,
+                official_domain=req_domain,
+                university_name=req_domain or "",
+                deadline_label=str(raw_item.get("label") or ""),
+                is_estimated=is_est,
+            )
+            source_tag = lbl_tag
+            if lbl_tag == "Official" and seen_on_page and not is_est:
+                v_status = "Verified"
+            elif lbl_tag == "Unverified":
+                v_status = "Not verified"
+        elif is_est:
+            source_tag = "Expected (estimated from last year)"
         elif v_status == "Verified" and (on_official_domain or sec_name == "scholarships"):
             source_tag = "Official"
         elif on_official_domain:
-            source_tag = "Official (Unverified)"
+            source_tag = "Official"
+        elif src_url:
+            source_tag = "Unofficial"
         else:
-            source_tag = "Unofficial / Unconfirmed"
+            source_tag = "Unverified"
 
         norm_due = str(due_d_str).replace("\u2011", "-") if due_d_str else None
         norm_off = str(off_d_raw).replace("\u2011", "-") if off_d_raw else None
         norm_exp = str(exp_d_raw).replace("\u2011", "-") if exp_d_raw else None
         if norm_due:
-            if source_tag in ("Official", "Official (Unverified)"):
+            if source_tag in ("Official", "Official (year inferred)", "Official (Unverified)"):
                 if not norm_off:
                     norm_off = norm_due
                 # Official date found -> clear expected_date so only Official Date is shown
                 norm_exp = None
-            elif source_tag in ("Expected (Past Record)", "Unofficial / Unconfirmed") and not norm_exp:
+            elif not norm_exp:
                 norm_exp = norm_due
 
         cycle_group: Literal["passed", "current", "next_cycle"] = "next_cycle" if is_est else "current"
         if norm_due:
             try:
                 d_obj = date.fromisoformat(norm_due)
-                if is_est and d_obj < now.date():
+                prev_cycle_y = derive_deadline_year_for_month(intake, d_obj.month, "previous")
+                if is_est and d_obj.year <= prev_cycle_y:
                     d_obj = _next_future_cycle_date(d_obj, now.date())
                     norm_due = d_obj.isoformat()
                     norm_exp = norm_due
                     norm_off = None
                 if not is_est:
-                    cycle_group = "passed" if d_obj < now.date() else "current"
+                    # Only dates from previous cycle year (e.g. Fall 2026) go in "passed";
+                    # passed Fall 2027 dates (e.g. 2026-11-15) stay in "current" (Upcoming, marked Passed).
+                    cycle_group = "passed" if d_obj.year <= prev_cycle_y else "current"
                 if due_t_str and tz_str:
                     ist_dt, _, _ = compute_deadline_timing(d_obj, str(due_t_str), str(tz_str), now)
             except ValueError:
@@ -584,6 +719,29 @@ def _parse_section_items(
                 if item_status == "Not found"
                 else (0.95 if v_status == "Verified" else (0.6 if item_status == "Expected" else 0.5))
             )
+
+        cd_obj = None
+        if norm_due or norm_off or norm_exp:
+            try:
+                p_d = date.fromisoformat(norm_due) if (cycle_group == "passed" and norm_due) else None
+                u_off = date.fromisoformat(norm_off) if (cycle_group != "passed" and norm_off) else None
+                u_exp = date.fromisoformat(norm_exp) if (cycle_group != "passed" and norm_exp) else None
+                cd_obj = build_cycle_dates_pair(
+                    intake=intake,
+                    previous_date=p_d,
+                    upcoming_official_date=u_off,
+                    upcoming_expected_date=u_exp,
+                    upcoming_is_verified=(v_status == "Verified"),
+                    upcoming_reason=est_basis,
+                    due_time=str(due_t_str) if due_t_str else None,
+                    source_timezone=str(tz_str) if tz_str else None,
+                    is_opening_date=_is_opening_label(str(raw_item.get("label") or "")),
+                    source_url=src_url,
+                    source_tag=source_tag,
+                    today=now.date(),
+                )
+            except ValueError:
+                cd_obj = None
 
         items_out.append(
             SearchReportItem(
@@ -621,6 +779,7 @@ def _parse_section_items(
                     if raw_item.get("international_allowed") is not None
                     else None
                 ),
+                cycle_dates=cd_obj,
             )
         )
 
@@ -656,12 +815,12 @@ def _parse_section_items(
                         due_date=next_d,
                         official_date=None,
                         expected_date=next_d,
-                        source_tag="Expected (Past Record)",
+                        source_tag="Expected (estimated from last year)",
                         due_time=it.due_time,
                         source_timezone=it.source_timezone,
                         ist_datetime=None,
                         is_estimated=True,
-                        estimate_basis=f"Projected next cycle from passed {it.due_date}",
+                        estimate_basis=f"Expected (estimated from last year: {it.due_date})",
                         cycle_group="next_cycle",
                         currency=it.currency,
                         amount_original=it.amount_original,
@@ -720,6 +879,10 @@ def run_search_all_sections(req: SearchAllRequest, db: Session) -> SearchAllResp
         f"Course: {req.course} | Degree: {req.degree_level} | Intake: {req.intake}\n"
         f"Citizenship: {req.citizenship or 'International'} | Curriculum: {req.curriculum}\n\n"
         "Use live web search first. Never guess. Prefer official HTML pages over large PDFs.\n"
+        f"CRITICAL YEAR RULE: '{req.intake}' is the INTAKE, NOT the deadline year. "
+        "For Fall 2027 intake, Aug-Dec deadlines are in 2026 (e.g. Nov 15, 2026) and Jan-Jul deadlines "
+        "are in 2027 (e.g. Jan 15, 2027). Previous cycle (Fall 2026) is 1 year earlier. "
+        "For UK universities, also check ucas.com.\n"
         "Include in overview: Program Title, Degree Type, Duration, Campus.\n"
         "Include in eligibility: Grades, SAT/ACT/GRE/GMAT, IELTS/TOEFL/DET min scores, "
         "Backlog/Gap policy.\n"
@@ -761,7 +924,7 @@ def run_search_all_sections(req: SearchAllRequest, db: Session) -> SearchAllResp
             alt = "openai/gpt-oss-120b" if model_name == "openai/gpt-oss-20b" else "openai/gpt-oss-20b"
             msg = None
             last_exc: Exception | None = None
-            for groq_m, max_tok in ((model_name, 1800), (alt, 1600), (model_name, 1000)):
+            for groq_m, max_tok in ((model_name, 4096), (alt, 3200), (model_name, 2400)):
                 try:
                     response = adapter.client.chat.completions.create(  # type: ignore[attr-defined]
                         model=groq_m,
@@ -778,7 +941,12 @@ def run_search_all_sections(req: SearchAllRequest, db: Session) -> SearchAllResp
                 except Exception as exc:
                     last_exc = exc
                     err_low = str(exc).lower()
-                    if "429" in err_low or "rate_limit" in err_low or "context_length_exceeded" in err_low:
+                    if (
+                        "429" in err_low
+                        or "rate_limit" in err_low
+                        or "context_length_exceeded" in err_low
+                        or "tool_use_failed" in err_low
+                    ):
                         continue
                     raise
             if msg is None:
@@ -847,7 +1015,9 @@ def run_search_all_sections(req: SearchAllRequest, db: Session) -> SearchAllResp
     for sec in ALL_SECTIONS:
         sec_block = raw_secs.get(sec) if isinstance(raw_secs, dict) else {}
         sec_raw_items = sec_block.get("items", []) if isinstance(sec_block, dict) else []
-        items_out = _parse_section_items(sec_raw_items, req.official_domain, sec, citations, now)
+        items_out = _parse_section_items(
+            sec_raw_items, req.official_domain, sec, citations, now, intake=req.intake
+        )
         sec_resp = SearchSectionResponse(
             section=sec,
             provider=provider_name,

@@ -1,6 +1,8 @@
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from tests.conftest import register_and_login
 
 
 def test_supabase_postgres_url_normalization():
@@ -15,20 +17,14 @@ def test_supabase_postgres_url_normalization():
 
 
 def test_file_upload_download_delete_and_supabase_dispatch(
-    client: TestClient, monkeypatch, tmp_path
+    client: TestClient, db_session: Session, monkeypatch, tmp_path
 ):
     monkeypatch.setattr("app.services.storage_service.LOCAL_UPLOAD_ROOT", tmp_path)
 
-    r = client.post(
-        "/api/auth/register",
-        json={
-            "email": "files@example.com",
-            "password": "Password123!",
-            "full_name": "Files User",
-            "role": "Student",
-        },
+    auth = register_and_login(
+        client, db_session, "files@example.com", "Password123!", "Files User"
     )
-    h = {"X-CSRF-Token": r.json()["csrf_token"]}
+    h = {"X-CSRF-Token": auth["csrf_token"]}
     sid = client.post("/api/students", json={"full_name": "Files User"}, headers=h).json()["id"]
 
     # Local fallback upload/list/download/delete

@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { CycleDates } from "@/components/CycleDates";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ApiError, trackerApi } from "@/lib/api";
+import { groupItemsByCollege } from "@/lib/groupByCollege";
 import type { TaskItem, TrackerStatus } from "@/lib/types";
 import { useActiveStudent } from "@/lib/useActiveStudent";
 
@@ -18,7 +20,16 @@ const STATUSES: TrackerStatus[] = [
 ];
 
 export default function TasksPage() {
-  const { user, students, activeStudent, selectStudent, loading } = useActiveStudent(true);
+  const {
+    user,
+    students,
+    activeStudent,
+    selectStudent,
+    colleges,
+    activeCollegeId,
+    selectCollege,
+    loading,
+  } = useActiveStudent(true);
   const [items, setItems] = useState<TaskItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,13 +52,13 @@ export default function TasksPage() {
     setBusy(true);
     setError(null);
     try {
-      setItems(await trackerApi.listTasks(activeStudent.id));
+      setItems(await trackerApi.listTasks(activeStudent.id, activeCollegeId || undefined));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load tasks.");
     } finally {
       setBusy(false);
     }
-  }, [activeStudent]);
+  }, [activeStudent, activeCollegeId]);
 
   useEffect(() => {
     load();
@@ -59,6 +70,7 @@ export default function TasksPage() {
     setError(null);
     try {
       await trackerApi.createTask(activeStudent.id, {
+        college_id: activeCollegeId && activeCollegeId !== "general" ? activeCollegeId : null,
         number,
         title,
         owner_code: ownerCode,
@@ -112,6 +124,9 @@ export default function TasksPage() {
       students={students}
       activeStudent={activeStudent}
       onSelectStudent={selectStudent}
+      colleges={colleges}
+      activeCollegeId={activeCollegeId}
+      onSelectCollege={selectCollege}
     >
       <div className="space-y-6">
         <div className="flex items-center justify-between border-b-2 border-[#000000] pb-3">
@@ -197,104 +212,112 @@ export default function TasksPage() {
           </button>
         </form>
 
-        <div className="border-2 border-[#000000] overflow-x-auto bg-[#FFFFFF]">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="border-b-2 border-[#000000] bg-[#C9A227]">
-                <th className="p-3 font-bold">#</th>
-                <th className="p-3 font-bold">Task</th>
-                <th className="p-3 font-bold">Owner</th>
-                <th className="p-3 font-bold">Target / Due</th>
-                <th className="p-3 font-bold">Official Deadline</th>
-                <th className="p-3 font-bold">Days Left</th>
-                <th className="p-3 font-bold">Deps</th>
-                <th className="p-3 font-bold">Hours</th>
-                <th className="p-3 font-bold">%</th>
-                <th className="p-3 font-bold">Status</th>
-                <th className="p-3 font-bold">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {busy && items.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="p-4 text-center font-bold">Loading…</td>
-                </tr>
-              ) : items.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="p-6 text-center">No tasks yet. Add one above.</td>
-                </tr>
-              ) : (
-                items
-                  .filter((t) => showArchived || (!t.is_archived && t.cycle !== "previous" && t.status !== "Closed for this cycle"))
-                  .map((t) => (
-                  <tr key={t.id} className="border-b border-[#000000]">
-                    <td className="p-3 font-bold">{t.number}</td>
-                    <td className="p-3 font-semibold">{t.title}</td>
-                    <td className="p-3 font-bold">{t.owner_code}</td>
-                    <td className="p-3 whitespace-nowrap">
-                      <div className="text-[11px] font-bold">{t.target_label || "Internal target"}</div>
-                      <input
-                        type="date"
-                        aria-label={`Due date for ${t.title}`}
-                        value={t.due_date || ""}
-                        onChange={(e) =>
-                          handleUpdate(t.id, { due_date: e.target.value || null })
-                        }
-                        className="border border-[#000000] px-1 py-0.5 text-xs"
-                      />
-                    </td>
-                    <td className="p-3 whitespace-nowrap font-semibold">
-                      {t.official_deadline || (t.target_label === "Expected target" ? "Expected (TBD)" : "—")}
-                    </td>
-                    <td className="p-3 font-bold">{t.days_left !== null ? t.days_left : "—"}</td>
-                    <td className="p-3">{t.dependencies || "—"}</td>
-                    <td className="p-3">{t.effort_hours ?? "—"}</td>
-                    <td className="p-3">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        aria-label={`Percent complete for ${t.title}`}
-                        value={t.percent_complete}
-                        onChange={(e) =>
-                          handleUpdate(t.id, { percent_complete: Number(e.target.value) })
-                        }
-                        className="w-16 border border-[#000000] px-1.5 py-0.5 text-sm"
-                      />
-                    </td>
-                    <td className="p-3">
-                      <div className="flex flex-col gap-1">
-                        <StatusBadge status={t.status} />
-                        <select
-                          aria-label={`Status for ${t.title}`}
-                          value={t.status}
-                          onChange={(e) =>
-                            handleUpdate(t.id, { status: e.target.value as TrackerStatus })
-                          }
-                          className="border border-[#000000] bg-[#FFFFFF] text-xs px-1 py-0.5"
-                        >
-                          {STATUSES.map((s) => (
-                            <option key={s} value={s}>{s}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </td>
-                    <td className="p-3">
-                      <button
-                        type="button"
-                        aria-label={`Delete ${t.title}`}
-                        onClick={() => handleDelete(t.id)}
-                        className="border border-[#000000] p-1 hover:bg-[#000000] hover:text-[#FFFFFF] cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
+        {(() => {
+          const visibleTasks = items.filter(
+            (t) => showArchived || (!t.is_archived && t.cycle !== "previous" && t.status !== "Closed for this cycle")
+          );
+          if (busy && items.length === 0) {
+            return <div className="border-2 border-[#000000] p-4 text-center font-bold bg-[#FFFFFF]">Loading…</div>;
+          }
+          if (visibleTasks.length === 0) {
+            return <div className="border-2 border-[#000000] p-6 text-center bg-[#FFFFFF]">No tasks yet. Add one above.</div>;
+          }
+          return groupItemsByCollege(visibleTasks, colleges, activeCollegeId).map((grp) => (
+            <div key={grp.key} className="border-2 border-[#000000] overflow-x-auto bg-[#FFFFFF]">
+              <div className="border-b-2 border-[#000000] bg-[#FFFFFF] px-4 py-2 font-bold text-sm flex items-center justify-between">
+                <span>{grp.label}</span>
+                <span>{grp.items.length} tasks</span>
+              </div>
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b-2 border-[#000000] bg-[#C9A227]">
+                    <th className="p-3 font-bold">#</th>
+                    <th className="p-3 font-bold">Task</th>
+                    <th className="p-3 font-bold">Owner</th>
+                    <th className="p-3 font-bold">Target / Due</th>
+                    <th className="p-3 font-bold">Cycle Reference</th>
+                    <th className="p-3 font-bold">Days Left</th>
+                    <th className="p-3 font-bold">Deps</th>
+                    <th className="p-3 font-bold">Hours</th>
+                    <th className="p-3 font-bold">%</th>
+                    <th className="p-3 font-bold">Status</th>
+                    <th className="p-3 font-bold">Actions</th>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody>
+                  {grp.items.map((t) => (
+                    <tr key={t.id} className="border-b border-[#000000]">
+                      <td className="p-3 font-bold">{t.number}</td>
+                      <td className="p-3 font-semibold">{t.title}</td>
+                      <td className="p-3 font-bold">{t.owner_code}</td>
+                      <td className="p-3 whitespace-nowrap">
+                        <div className="text-[11px] font-bold">{t.target_label || "Internal target"}</div>
+                        <input
+                          type="date"
+                          aria-label={`Due date for ${t.title}`}
+                          value={t.due_date || ""}
+                          onChange={(e) =>
+                            handleUpdate(t.id, { due_date: e.target.value || null })
+                          }
+                          className="border border-[#000000] px-1 py-0.5 text-xs"
+                        />
+                        {t.official_deadline && (
+                          <div className="text-[11px] mt-0.5">Official: {t.official_deadline}</div>
+                        )}
+                      </td>
+                      <td className="p-3 min-w-[260px]">
+                        <CycleDates cycleDates={t.cycle_dates} intake={activeStudent?.intake} compact />
+                      </td>
+                      <td className="p-3 font-bold">{t.days_left !== null ? t.days_left : "—"}</td>
+                      <td className="p-3">{t.dependencies || "—"}</td>
+                      <td className="p-3">{t.effort_hours ?? "—"}</td>
+                      <td className="p-3">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          aria-label={`Percent complete for ${t.title}`}
+                          value={t.percent_complete}
+                          onChange={(e) =>
+                            handleUpdate(t.id, { percent_complete: Number(e.target.value) })
+                          }
+                          className="w-16 border border-[#000000] px-1.5 py-0.5 text-sm"
+                        />
+                      </td>
+                      <td className="p-3">
+                        <div className="flex flex-col gap-1">
+                          <StatusBadge status={t.status} />
+                          <select
+                            aria-label={`Status for ${t.title}`}
+                            value={t.status}
+                            onChange={(e) =>
+                              handleUpdate(t.id, { status: e.target.value as TrackerStatus })
+                            }
+                            className="border border-[#000000] bg-[#FFFFFF] text-xs px-1 py-0.5"
+                          >
+                            {STATUSES.map((s) => (
+                              <option key={s} value={s}>{s}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </td>
+                      <td className="p-3">
+                        <button
+                          type="button"
+                          aria-label={`Delete ${t.title}`}
+                          onClick={() => handleDelete(t.id)}
+                          className="border border-[#000000] p-1 hover:bg-[#000000] hover:text-[#FFFFFF] cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ));
+        })()}
       </div>
     </AppShell>
   );

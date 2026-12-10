@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AlertCircle, ArrowRight, Bell, Check } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { CycleDates } from "@/components/CycleDates";
 import { ApiError, remindersApi, trackerApi } from "@/lib/api";
 import type { DashboardData, Milestone, ReminderItem } from "@/lib/types";
 import { useActiveStudent } from "@/lib/useActiveStudent";
@@ -16,7 +17,16 @@ const TRACKER_ROUTES: Record<string, string> = {
 };
 
 export default function DashboardPage() {
-  const { user, students, activeStudent, selectStudent, loading } = useActiveStudent(true);
+  const {
+    user,
+    students,
+    activeStudent,
+    selectStudent,
+    colleges,
+    activeCollegeId,
+    selectCollege,
+    loading,
+  } = useActiveStudent(true);
   const [data, setData] = useState<DashboardData | null>(null);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
@@ -29,9 +39,9 @@ export default function DashboardPage() {
     setDashLoading(true);
     setError(null);
     Promise.all([
-      trackerApi.dashboard(activeStudent.id),
-      remindersApi.list(activeStudent.id),
-      trackerApi.listMilestones(activeStudent.id),
+      trackerApi.dashboard(activeStudent.id, activeCollegeId || undefined),
+      remindersApi.list(activeStudent.id, activeCollegeId || undefined),
+      trackerApi.listMilestones(activeStudent.id, activeCollegeId || undefined),
     ])
       .then(([dashRes, remRes, msRes]) => {
         if (!cancelled) {
@@ -51,7 +61,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeStudent]);
+  }, [activeStudent, activeCollegeId]);
 
   async function handleDismissReminder(id: string) {
     if (!activeStudent) return;
@@ -77,6 +87,9 @@ export default function DashboardPage() {
       students={students}
       activeStudent={activeStudent}
       onSelectStudent={selectStudent}
+      colleges={colleges}
+      activeCollegeId={activeCollegeId}
+      onSelectCollege={selectCollege}
     >
       <div className="space-y-6">
         <div className="border-2 border-[#000000] p-6 bg-[#FFFFFF] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -105,6 +118,18 @@ export default function DashboardPage() {
             </div>
           )}
         </div>
+
+        {colleges.length === 0 && (
+          <div className="border-2 border-[#000000] bg-[#FFFFFF] p-4 flex items-center justify-between gap-3 text-sm">
+            <span className="font-bold">No universities added yet. Start by searching a university.</span>
+            <Link
+              href="/search"
+              className="border-2 border-[#000000] bg-[#C9A227] px-3 py-1.5 font-bold no-underline"
+            >
+              Go to University Search
+            </Link>
+          </div>
+        )}
 
         {error && (
           <div
@@ -270,6 +295,7 @@ export default function DashboardPage() {
                       <div className="font-bold">{m.name}</div>
                       <div>Target: {m.target_date || "—"}</div>
                       <div>Status: <strong>{m.status}</strong></div>
+                      <CycleDates cycleDates={m.cycle_dates} intake={activeStudent?.intake} compact />
                     </div>
                   ))}
                 </div>

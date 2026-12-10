@@ -37,6 +37,9 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     # Registration allows Student, Parent, Counselor; Admin is privileged/assigned only
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="Student")
+    phone: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    # Approval lifecycle: pending -> approved -> revoked (existing rows default to approved)
+    approval_status: Mapped[str] = mapped_column(String(16), nullable=False, default="approved")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
@@ -250,6 +253,7 @@ class Deadline(Base):
     estimate_basis: Mapped[str] = mapped_column(Text, nullable=False, default="")
     cycle_group: Mapped[str] = mapped_column(String(32), nullable=False, default="current")
     cycle: Mapped[str] = mapped_column(String(32), nullable=False, default="target")
+    source_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
     source_title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     submission_status: Mapped[str] = mapped_column(String(32), nullable=False, default="Not yet")
@@ -286,6 +290,9 @@ class WeeklyReview(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     student_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("student_profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    college_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("colleges.id", ondelete="SET NULL"), nullable=True, index=True
     )
     week_label: Mapped[str] = mapped_column(String(64), nullable=False)
     week_start_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -398,3 +405,33 @@ class StudentFile(Base):
     storage_path: Mapped[str] = mapped_column(Text, nullable=False)
     category: Mapped[str] = mapped_column(String(64), nullable=False, default="document")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class AdminAuditLog(Base):
+    __tablename__ = "admin_audit_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    actor_user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class EmailLog(Base):
+    __tablename__ = "email_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    recipient_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    email_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="failed")
+    error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

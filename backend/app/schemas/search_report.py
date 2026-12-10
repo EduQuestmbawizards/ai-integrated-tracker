@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.services.cycle_dates import CycleDatesInfo
+
 SearchSectionName = Literal[
     "overview",
     "eligibility",
@@ -71,6 +73,7 @@ class SearchReportItem(BaseModel):
     amount_inr: float | None = None
     exchange_rate_info: str | None = None
     international_allowed: str | None = None
+    cycle_dates: CycleDatesInfo | None = None
 
 
 class SearchSectionResponse(BaseModel):
@@ -132,6 +135,7 @@ class AddToTrackerRequest(BaseModel):
 
 class AddToTrackerResponse(BaseModel):
     preview_only: bool
+    college_id: str | None = None
     items: list[AddToTrackerPreviewItem]
     created_college: bool = False
     created_milestones: int = 0

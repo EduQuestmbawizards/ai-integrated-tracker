@@ -1,10 +1,12 @@
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from app.core.security import ai_rate_limiter
 from app.schemas.ai import AIExtractedFact, AIResearchStructuredOutput
 from app.services.ai_provider import ProviderResearchResult, build_research_cache_key
 from app.services.url_verifier import UnsafeURLError, validate_safe_url, verify_fact_source
+from tests.conftest import register_and_login
 
 
 def test_ssrf_blocks_private_and_metadata_urls():
@@ -87,18 +89,10 @@ def test_cache_key_includes_all_dimensions():
     assert k1 != k3
 
 
-def test_resolver_and_mocked_ai_research_approval_flow(client: TestClient, monkeypatch):
+def test_resolver_and_mocked_ai_research_approval_flow(client: TestClient, db_session: Session, monkeypatch):
     ai_rate_limiter.clear_all()
-    r = client.post(
-        "/api/auth/register",
-        json={
-            "email": "aiuser@example.com",
-            "password": "Password123!",
-            "full_name": "AI User",
-            "role": "Student",
-        },
-    )
-    h = {"X-CSRF-Token": r.json()["csrf_token"]}
+    auth = register_and_login(client, db_session, "aiuser@example.com", "Password123!", "AI User")
+    h = {"X-CSRF-Token": auth["csrf_token"]}
     sid = client.post("/api/students", json={"full_name": "AI User"}, headers=h).json()["id"]
 
     # Resolver returns multiple candidates for USC and requires confirmation

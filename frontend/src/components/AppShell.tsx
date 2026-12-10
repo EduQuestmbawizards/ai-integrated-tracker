@@ -5,13 +5,16 @@ import { usePathname, useRouter } from "next/navigation";
 import { GraduationCap, LogOut, Menu, X } from "lucide-react";
 import { useState } from "react";
 import { authApi } from "@/lib/api";
-import type { StudentProfile, User } from "@/lib/types";
+import type { CollegeItem, StudentProfile, User } from "@/lib/types";
 
 interface AppShellProps {
   user: User;
   students: StudentProfile[];
   activeStudent: StudentProfile | null;
   onSelectStudent?: (id: string) => void;
+  colleges?: CollegeItem[];
+  activeCollegeId?: string;
+  onSelectCollege?: (id: string) => void;
   children: React.ReactNode;
 }
 
@@ -33,6 +36,9 @@ export function AppShell({
   students,
   activeStudent,
   onSelectStudent,
+  colleges = [],
+  activeCollegeId = "",
+  onSelectCollege,
   children,
 }: AppShellProps) {
   const pathname = usePathname();
@@ -53,7 +59,7 @@ export function AppShell({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <Link
-              href="/dashboard"
+              href={user.role === "Admin" ? "/admin" : "/dashboard"}
               className="flex items-center gap-2 font-bold text-lg tracking-tight no-underline"
             >
               <span className="inline-flex items-center justify-center w-9 h-9 bg-[#C9A227] border-2 border-[#000000]">
@@ -69,6 +75,26 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-3">
+            {user.role !== "Admin" && onSelectCollege && (
+              <label className="hidden sm:flex items-center gap-2 text-sm font-medium">
+                <span className="sr-only">Active university</span>
+                <select
+                  aria-label="Active university"
+                  value={activeCollegeId}
+                  onChange={(e) => onSelectCollege(e.target.value)}
+                  className="border-2 border-[#000000] bg-[#C9A227] text-[#000000] px-2.5 py-1.5 text-sm font-bold max-w-[200px]"
+                >
+                  <option value="">All universities ({colleges.length})</option>
+                  {colleges.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.short_name ? `${c.short_name} · ${c.canonical_name}` : c.canonical_name}
+                    </option>
+                  ))}
+                  <option value="general">General (Unassigned)</option>
+                </select>
+              </label>
+            )}
+
             {students.length > 0 && activeStudent && onSelectStudent && (
               <label className="hidden sm:flex items-center gap-2 text-sm font-medium">
                 <span className="sr-only">Active student</span>
@@ -118,12 +144,43 @@ export function AppShell({
           } lg:block border-t border-[#000000] bg-[#FFFFFF]`}
         >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col lg:flex-row lg:items-center gap-1 py-2 overflow-x-auto">
-            {NAV_ITEMS.map((item) => {
-              const active = pathname === item.href;
+            {user.role !== "Admin" && onSelectCollege && (
+              <div className="sm:hidden pb-2 mb-1 border-b border-[#000000]">
+                <select
+                  aria-label="Active university (mobile)"
+                  value={activeCollegeId}
+                  onChange={(e) => {
+                    onSelectCollege(e.target.value);
+                    setMobileOpen(false);
+                  }}
+                  className="w-full border-2 border-[#000000] bg-[#C9A227] text-[#000000] px-2.5 py-1.5 text-sm font-bold"
+                >
+                  <option value="">All universities ({colleges.length})</option>
+                  {colleges.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.short_name ? `${c.short_name} · ${c.canonical_name}` : c.canonical_name}
+                    </option>
+                  ))}
+                  <option value="general">General (Unassigned)</option>
+                </select>
+              </div>
+            )}
+            {(user.role === "Admin"
+              ? [{ href: "/admin", label: "Admin Dashboard" }]
+              : NAV_ITEMS
+            ).map((item) => {
+              const active =
+                user.role === "Admin"
+                  ? pathname.startsWith("/admin")
+                  : pathname === item.href;
+              const targetHref =
+                user.role !== "Admin" && activeCollegeId
+                  ? `${item.href}?college_id=${encodeURIComponent(activeCollegeId)}`
+                  : item.href;
               return (
                 <Link
                   key={item.href}
-                  href={item.href}
+                  href={targetHref}
                   onClick={() => setMobileOpen(false)}
                   className={`px-3 py-1.5 text-sm font-semibold no-underline border-2 transition-none whitespace-nowrap ${
                     active

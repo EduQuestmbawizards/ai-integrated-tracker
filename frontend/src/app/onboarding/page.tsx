@@ -31,6 +31,10 @@ export default function OnboardingPage() {
     (async () => {
       try {
         const me = await authApi.me();
+        if (me.role === "Admin") {
+          router.replace("/admin");
+          return;
+        }
         setFullName(me.full_name);
       } catch {
         router.replace("/login");

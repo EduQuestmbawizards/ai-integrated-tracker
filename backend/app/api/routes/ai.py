@@ -559,7 +559,7 @@ def add_search_report_to_tracker(
         is_est = bool(d.get("is_estimated", False))
         src_tag = str(
             d.get("source_tag")
-            or ("Expected (Past Record)" if is_est else "Official")
+            or ("Expected (estimated from last year)" if is_est else "Official")
         )
         if off_d is None and exp_d is None:
             if is_est or "Unofficial" in src_tag:
@@ -856,6 +856,10 @@ def add_search_report_to_tracker(
             skipped += 1
             continue
         is_est = d["_is_estimated"]
+        is_opening = any(
+            k in d["_item"].lower()
+            for k in ("open", "opens", "start date", "application start", "launch")
+        )
         db.add(
             Deadline(
                 student_id=student.id,
@@ -868,17 +872,22 @@ def add_search_report_to_tracker(
                 source_tag=d["_source_tag"],
                 due_time=d.get("due_time"),
                 source_timezone=d.get("source_timezone"),
-                deadline_type="Official" if not is_est else "Internal target",
+                deadline_type=("Opening" if is_opening else ("Official" if not is_est else "Internal target")),
                 # Estimated dates are NEVER marked verified
                 is_verified=(False if is_est else d.get("verification_status") == "Verified"),
                 is_estimated=is_est,
                 estimate_basis=d["_estimate_basis"],
                 cycle_group=d["_cycle_group"],
                 cycle=("previous" if d["_cycle_group"] == "passed" else "target"),
+                source_url=str(d.get("source_url") or ""),
                 source_title=str(d.get("source_title") or ""),
                 confidence=d.get("confidence"),
-                # Do not create reminders for estimated dates unless confirmed
-                reminders_enabled=(payload.confirm_estimated if is_est else True),
+                # Do not create reminders for opening dates, Unverified dates, or unconfirmed estimated dates
+                reminders_enabled=(
+                    False
+                    if (is_opening or d["_source_tag"] == "Unverified")
+                    else (payload.confirm_estimated if is_est else True)
+                ),
             )
         )
         created_deadlines += 1
@@ -916,6 +925,7 @@ def add_search_report_to_tracker(
     db.commit()
     return AddToTrackerResponse(
         preview_only=False,
+        college_id=college_obj.id if college_obj else None,
         items=preview_items,
         created_college=created_college,
         created_milestones=created_milestones,
@@ -945,6 +955,19 @@ def export_search_report_pdf(
             v = item.get("verification_status", "Not verified")
             yr = f" ({item['academic_year']})" if item.get("academic_year") else ""
             lines.append(f"- {item.get('label')}: {item.get('value')}{yr} [{v}]")
+            cd = item.get("cycle_dates")
+            if isinstance(cd, dict):
+                lines.append(
+                    f"  {cd.get('previous_label', 'Previous Cycle')}: "
+                    f"{cd.get('previous_date') or 'Not found'} ({cd.get('previous_status', 'Not found')}) | "
+                    f"{cd.get('upcoming_label', 'Upcoming Cycle')}: "
+                    f"{cd.get('upcoming_date') or 'Not found'} ({cd.get('upcoming_status', 'Not found')})"
+                )
+            elif item.get("official_date") or item.get("expected_date"):
+                lines.append(
+                    f"  Official: {item.get('official_date') or 'Not found'} | "
+                    f"Expected: {item.get('expected_date') or 'Not found'}"
+                )
             if item.get("source_url"):
                 lines.append(f"  Source: {item['source_url']}")
         lines.append("")

@@ -194,7 +194,25 @@ KNOWN_UNIVERSITIES: list[UniversityCandidate] = [
 ]
 
 
-GENERIC_WORDS = {"college", "university", "institute", "school", "of", "the", "at", "and", "in", "for"}
+GENERIC_WORDS = {
+    "college",
+    "university",
+    "unversity",
+    "univeristy",
+    "institute",
+    "school",
+    "of",
+    "the",
+    "at",
+    "and",
+    "in",
+    "for",
+}
+
+
+def _strip_generic(text: str) -> str:
+    words = [w for w in text.lower().split() if w not in GENERIC_WORDS]
+    return " ".join(words)
 
 
 def resolve_university_candidates(
@@ -208,6 +226,7 @@ def resolve_university_candidates(
     q = query.strip().lower()
     if not q:
         return []
+    q_clean = _strip_generic(q)
 
     scored: list[tuple[float, UniversityCandidate]] = []
     for uni in KNOWN_UNIVERSITIES:
@@ -219,13 +238,21 @@ def resolve_university_candidates(
             scored.append((1.0, uni))
             continue
 
-        # Fuzzy / typo tolerance (ignore generic words like 'college' or 'university')
-        ratio_name = SequenceMatcher(None, q, name_l).ratio()
+        # Fuzzy / typo tolerance on meaningful tokens only (ignore generic words like 'university of')
+        if not q_clean:
+            continue
+        name_clean = _strip_generic(name_l)
+        ratio_clean = SequenceMatcher(None, q_clean, name_clean).ratio() if name_clean else 0.0
         ratio_short = SequenceMatcher(None, q, short_l).ratio()
-        meaningful_words = [w for w in name_l.split() if w not in GENERIC_WORDS and len(w) >= 3]
-        word_ratios = [SequenceMatcher(None, q, w).ratio() for w in meaningful_words]
-        best = max(ratio_name, ratio_short, max(word_ratios, default=0.0))
-        if best >= 0.75:
+        meaningful_words = [w for w in name_clean.split() if len(w) >= 3]
+        q_words = [w for w in q_clean.split() if len(w) >= 3]
+        word_ratios = [
+            SequenceMatcher(None, qw, w).ratio()
+            for qw in q_words
+            for w in meaningful_words
+        ]
+        best = max(ratio_clean, ratio_short, max(word_ratios, default=0.0))
+        if best >= 0.78:
             scored.append((best, uni))
 
     if country_hint:

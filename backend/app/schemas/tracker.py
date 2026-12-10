@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.services.cycle_dates import CycleDatesInfo
+
 StatusType = Literal[
     "Not started", "In progress", "Blocked", "Done", "Dropped", "Closed for this cycle"
 ]
@@ -63,6 +65,7 @@ class MilestoneResponse(BaseModel):
     notes: str
     sort_order: int
     days_left: int | None = None
+    cycle_dates: CycleDatesInfo | None = None
 
     model_config = {"from_attributes": True}
 
@@ -132,6 +135,7 @@ class TaskResponse(BaseModel):
     notes: str
     sort_order: int
     days_left: int | None = None
+    cycle_dates: CycleDatesInfo | None = None
 
     model_config = {"from_attributes": True}
 
@@ -153,6 +157,7 @@ class DeadlineCreate(BaseModel):
     estimate_basis: str = ""
     cycle_group: CycleGroupType = "current"
     cycle: Literal["previous", "target"] = "target"
+    source_url: str = ""
     source_title: str = ""
     confidence: float | None = None
     submission_status: SubmissionStatusType = "Not yet"
@@ -175,6 +180,7 @@ class DeadlineUpdate(BaseModel):
     is_estimated: bool | None = None
     estimate_basis: str | None = None
     cycle_group: CycleGroupType | None = None
+    source_url: str | None = None
     submission_status: SubmissionStatusType | None = None
     confirmation_notes: str | None = None
     reminders_enabled: bool | None = None
@@ -198,6 +204,7 @@ class DeadlineResponse(BaseModel):
     estimate_basis: str = ""
     cycle_group: str = "current"
     cycle: str = "target"
+    source_url: str = ""
     source_title: str = ""
     confidence: float | None = None
     submission_status: str
@@ -207,6 +214,7 @@ class DeadlineResponse(BaseModel):
     days_left: int = 0
     is_overdue: bool = False
     active_reminder_days: list[int] = Field(default_factory=list)
+    cycle_dates: CycleDatesInfo | None = None
 
     model_config = {"from_attributes": True}
 
@@ -304,6 +312,7 @@ class CollegeResponse(BaseModel):
     within_target: bool | None = None
     show_fafsa: bool = False
     show_css: bool = False
+    cycle_dates: CycleDatesInfo | None = None
 
     model_config = {"from_attributes": True}
 
@@ -352,6 +361,7 @@ class GradeResponse(BaseModel):
 
 # --- Weekly Reviews ---
 class WeeklyReviewCreate(BaseModel):
+    college_id: str | None = None
     week_label: str = Field(min_length=1, max_length=64)
     week_start_date: date
     deadlines_checked: str = ""
@@ -366,6 +376,7 @@ class WeeklyReviewCreate(BaseModel):
 
 
 class WeeklyReviewUpdate(BaseModel):
+    college_id: str | None = None
     week_label: str | None = Field(default=None, min_length=1, max_length=64)
     week_start_date: date | None = None
     deadlines_checked: str | None = None
@@ -382,6 +393,7 @@ class WeeklyReviewUpdate(BaseModel):
 class WeeklyReviewResponse(BaseModel):
     id: str
     student_id: str
+    college_id: str | None = None
     week_label: str
     week_start_date: date
     deadlines_checked: str
@@ -393,6 +405,7 @@ class WeeklyReviewResponse(BaseModel):
     studies_wellbeing: str
     decision: str
     next_action_owner: str
+    cycle_dates: CycleDatesInfo | None = None
 
     model_config = {"from_attributes": True}
 

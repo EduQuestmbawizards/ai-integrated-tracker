@@ -4,15 +4,34 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.models import StudentAccess
+from app.core.security import login_rate_limiter
+from app.models.models import StudentAccess, User
 
 
 def _register_and_csrf(client: TestClient, email: str, password: str, name: str, role: str = "Student"):
     res = client.post(
         "/api/auth/register",
-        json={"email": email, "password": password, "full_name": name, "role": role},
+        json={
+            "email": email,
+            "phone": "+15551234567",
+            "password": password,
+            "full_name": name,
+            "role": role,
+        },
     )
     return res
+
+
+def _approve_and_login(
+    client: TestClient, db_session: Session, email: str, password: str, name: str, role: str = "Student"
+):
+    reg = _register_and_csrf(client, email, password, name, role=role)
+    assert reg.status_code == 201, reg.text
+    user = db_session.scalar(select(User).where(User.email == email.lower()))
+    assert user is not None
+    user.approval_status = "approved"
+    db_session.commit()
+    return client.post("/api/auth/login", json={"email": email, "password": password})
 
 
 def test_register_rejects_admin_role(client: TestClient):
@@ -20,9 +39,9 @@ def test_register_rejects_admin_role(client: TestClient):
     assert res.status_code == 422
 
 
-def test_register_login_csrf_and_me(client: TestClient):
-    res = _register_and_csrf(client, "student1@example.com", "Password123!", "Student One")
-    assert res.status_code == 201
+def test_register_login_csrf_and_me(client: TestClient, db_session: Session):
+    res = _approve_and_login(client, db_session, "student1@example.com", "Password123!", "Student One")
+    assert res.status_code == 200
     csrf = res.json()["csrf_token"]
     assert res.json()["user"]["role"] == "Student"
 
@@ -45,9 +64,10 @@ def test_register_login_csrf_and_me(client: TestClient):
     assert created.json()["year_one_net_price_target"] == 45000
 
 
-def test_login_rate_limit(client: TestClient):
-    _register_and_csrf(client, "ratelimit@example.com", "Password123!", "Rate User")
+def test_login_rate_limit(client: TestClient, db_session: Session):
+    _approve_and_login(client, db_session, "ratelimit@example.com", "Password123!", "Rate User")
     client.post("/api/auth/logout")
+    login_rate_limiter.clear_all()
 
     for _ in range(5):
         r = client.post(
@@ -66,7 +86,7 @@ def test_login_rate_limit(client: TestClient):
 
 def test_cross_student_isolation_and_invite_flow(client: TestClient, db_session: Session):
     # Student 1 creates profile
-    r1 = _register_and_csrf(client, "s1@example.com", "Password123!", "S1")
+    r1 = _approve_and_login(client, db_session, "s1@example.com", "Password123!", "S1")
     csrf1 = r1.json()["csrf_token"]
     s1 = client.post(
         "/api/students",
@@ -92,7 +112,7 @@ def test_cross_student_isolation_and_invite_flow(client: TestClient, db_session:
 
     # Stranger cannot read S1's profile
     client.post("/api/auth/logout")
-    r_stranger = _register_and_csrf(client, "stranger@example.com", "Password123!", "Stranger")
+    r_stranger = _approve_and_login(client, db_session, "stranger@example.com", "Password123!", "Stranger")
     csrf_stranger = r_stranger.json()["csrf_token"]
     assert client.get(f"/api/students/{student_id}").status_code == 403
 
@@ -106,8 +126,8 @@ def test_cross_student_isolation_and_invite_flow(client: TestClient, db_session:
 
     # Parent registers and accepts invite
     client.post("/api/auth/logout")
-    r_parent = _register_and_csrf(
-        client, "parent@example.com", "Password123!", "Parent", role="Parent"
+    r_parent = _approve_and_login(
+        client, db_session, "parent@example.com", "Password123!", "Parent", role="Parent"
     )
     csrf_parent = r_parent.json()["csrf_token"]
     ok_accept = client.post(
@@ -137,7 +157,7 @@ def test_cross_student_isolation_and_invite_flow(client: TestClient, db_session:
 
 
 def test_expired_invite_rejected(client: TestClient, db_session: Session):
-    r1 = _register_and_csrf(client, "s2@example.com", "Password123!", "S2")
+    r1 = _approve_and_login(client, db_session, "s2@example.com", "Password123!", "S2")
     csrf1 = r1.json()["csrf_token"]
     s2 = client.post(
         "/api/students", json={"full_name": "S2"}, headers={"X-CSRF-Token": csrf1}
@@ -154,7 +174,7 @@ def test_expired_invite_rejected(client: TestClient, db_session: Session):
     db_session.commit()
 
     client.post("/api/auth/logout")
-    rc = _register_and_csrf(client, "c@example.com", "Password123!", "Counselor", role="Counselor")
+    rc = _approve_and_login(client, db_session, "c@example.com", "Password123!", "Counselor", role="Counselor")
     res = client.post(
         "/api/invites/accept",
         json={"token": inv["invite_token"]},

@@ -11,7 +11,12 @@ export default function HomePage() {
     let active = true;
     (async () => {
       try {
-        await authApi.me();
+        const me = await authApi.me();
+        if (!active) return;
+        if (me.role === "Admin") {
+          router.replace("/admin");
+          return;
+        }
         const list = await studentsApi.list();
         if (!active) return;
         if (list.length === 0) {

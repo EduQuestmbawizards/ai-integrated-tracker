@@ -48,7 +48,9 @@ def list_students(
     ).all()
     for acc in accesses:
         if acc.student_id not in results and acc.student:
-            results[acc.student_id] = _serialize_student(acc.student, acc.role)
+            owner = db.get(User, acc.student.owner_user_id)
+            if owner and owner.is_active and owner.approval_status == "approved":
+                results[acc.student_id] = _serialize_student(acc.student, acc.role)
 
     return list(results.values())
 

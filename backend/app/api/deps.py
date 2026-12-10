@@ -93,9 +93,28 @@ def get_current_user(
         ) from exc
 
     user = db.get(User, user_id)
-    if not user or not user.is_active:
+    if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if not user.is_active or user.approval_status == "revoked":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your access has been revoked.",
+        )
+    if user.approval_status != "approved":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is pending admin approval.",
+        )
     return user
+
+
+def require_admin(current_user: User = Depends(get_current_user)) -> User:
+    if current_user.role != "Admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required",
+        )
+    return current_user
 
 
 def get_student_access(
@@ -107,6 +126,13 @@ def get_student_access(
     student = db.get(StudentProfile, student_id)
     if not student:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
+
+    owner = db.get(User, student.owner_user_id)
+    if not owner or not owner.is_active or owner.approval_status != "approved":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Student access is pending or revoked",
+        )
 
     if student.owner_user_id == user.id:
         return student, "Student"

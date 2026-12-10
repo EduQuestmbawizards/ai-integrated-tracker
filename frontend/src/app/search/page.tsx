@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { CycleDates } from "@/components/CycleDates";
 import { StatusBadge } from "@/components/StatusBadge";
 import { aiApi, ApiError } from "@/lib/api";
 import type {
@@ -66,7 +67,17 @@ function formatDueRelative(dueDateStr: string | null): string | null {
 }
 
 export default function UniversitySearchPage() {
-  const { user, students, activeStudent, selectStudent, loading } = useActiveStudent(true);
+  const {
+    user,
+    students,
+    activeStudent,
+    selectStudent,
+    colleges,
+    activeCollegeId,
+    selectCollege,
+    reloadColleges,
+    loading,
+  } = useActiveStudent(true);
 
   const [uniQuery, setUniQuery] = useState("");
   const [course, setCourse] = useState("");
@@ -291,6 +302,8 @@ export default function UniversitySearchPage() {
           official_date: d.official_date,
           expected_date: d.expected_date,
           source_tag: d.source_tag,
+          source_url: d.source_url,
+          source_title: d.source_title,
           due_time: d.due_time,
           source_timezone: d.source_timezone,
           verification_status: d.verification_status,
@@ -327,6 +340,10 @@ export default function UniversitySearchPage() {
         preview_only: previewOnly,
       });
       setPreview(res);
+      if (!previewOnly && res.college_id) {
+        await reloadColleges();
+        selectCollege(res.college_id);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to add to tracker.");
     } finally {
@@ -404,6 +421,9 @@ export default function UniversitySearchPage() {
       students={students}
       activeStudent={activeStudent}
       onSelectStudent={selectStudent}
+      colleges={colleges}
+      activeCollegeId={activeCollegeId}
+      onSelectCollege={selectCollege}
     >
       <div className="space-y-6">
         <div className="border-b-2 border-[#000000] pb-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -892,17 +912,8 @@ export default function UniversitySearchPage() {
                               </div>
                             </div>
                             <div className="font-semibold">{item.value}</div>
-                            {(item.official_date || item.expected_date || item.due_date) && (
-                              <div className="grid grid-cols-2 gap-2 border border-[#000000] p-2 text-xs bg-[#FFFFFF]">
-                                <div>
-                                  <strong>Official Date:</strong>{" "}
-                                  {item.official_date || (!item.is_estimated ? item.due_date : null) || "—"}
-                                </div>
-                                <div>
-                                  <strong>Expected Date:</strong>{" "}
-                                  {item.expected_date || (item.is_estimated ? item.due_date : null) || "—"}
-                                </div>
-                              </div>
+                            {(item.cycle_dates || item.official_date || item.expected_date || item.due_date) && (
+                              <CycleDates cycleDates={item.cycle_dates} intake={intake} />
                             )}
                             {item.is_estimated && (
                               <div className="border border-[#000000] bg-[#C9A227] px-2 py-1 text-xs font-bold">
@@ -1000,8 +1011,15 @@ export default function UniversitySearchPage() {
                 <tr className="border-b border-[#000000]">
                   <td className="p-2 font-bold">Deadlines</td>
                   {comparisons.map((c) => (
-                    <td key={c.university.canonical_name} className="p-2">
-                      {(c.sections.deadlines?.items || []).map((i) => `${i.label}: ${i.value}`).join("; ") || "—"}
+                    <td key={c.university.canonical_name} className="p-2 space-y-2 min-w-[260px]">
+                      {(c.sections.deadlines?.items || []).length === 0
+                        ? "Not found"
+                        : (c.sections.deadlines?.items || []).map((i, idx) => (
+                            <div key={idx} className="space-y-1">
+                              <div className="font-bold">{i.label}: {i.value}</div>
+                              <CycleDates cycleDates={i.cycle_dates} intake={intake} compact />
+                            </div>
+                          ))}
                     </td>
                   ))}
                 </tr>

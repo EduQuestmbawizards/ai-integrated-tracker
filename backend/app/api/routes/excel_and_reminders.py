@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import Permission, require_student_permission
+from app.api.routes.tracker import _apply_college_filter, _validate_college_id
 from app.db.session import get_db
 from app.models.models import Deadline, Notification, StudentFile, StudentProfile, User
 from app.services.calculations import compute_deadline_timing
@@ -121,13 +122,15 @@ async def commit_excel(
 
 @router.get("/excel/export")
 def export_excel(
+    college_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
     ctx: tuple[StudentProfile, User, str] = Depends(
         require_student_permission(Permission.EXPORT_EXCEL)
     ),
 ) -> Response:
     student, _, _ = ctx
-    xlsx_bytes = export_student_workbook(student, db)
+    cid = _validate_college_id(student.id, college_id, db)
+    xlsx_bytes = export_student_workbook(student, db, college_id=cid)
     filename = f"tracker_{student.full_name.replace(' ', '_').lower()}.xlsx"
     return Response(
         content=xlsx_bytes,
@@ -138,16 +141,24 @@ def export_excel(
 
 @router.get("/reminders", response_model=list[NotificationResponse])
 def list_reminders(
+    college_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
     ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.READ_ALL)),
 ) -> list[NotificationResponse]:
     student, _, _ = ctx
+    cid = _validate_college_id(student.id, college_id, db)
     now_utc = datetime.now(timezone.utc)
     deadlines = db.scalars(
-        select(Deadline).where(
-            Deadline.student_id == student.id,
-            Deadline.reminders_enabled.is_(True),
-            Deadline.submission_status == "Not yet",
+        _apply_college_filter(
+            select(Deadline).where(
+                Deadline.student_id == student.id,
+                Deadline.reminders_enabled.is_(True),
+                Deadline.submission_status == "Not yet",
+                Deadline.cycle != "previous",
+                Deadline.cycle_group != "passed",
+            ),
+            Deadline.college_id,
+            cid,
         )
     ).all()
 
@@ -163,7 +174,7 @@ def list_reminders(
         _, _, days_left = compute_deadline_timing(
             d.due_date, d.due_time, d.source_timezone, now_utc
         )
-        for threshold in (30, 14, 7, 2):
+        for threshold in (30, 14, 7, 3, 1):
             if 0 <= days_left <= threshold and (d.id, threshold) not in existing_keys:
                 db.add(
                     Notification(
@@ -179,11 +190,14 @@ def list_reminders(
     if created_any:
         db.commit()
 
+    allowed_deadline_ids = {d.id for d in deadlines} if cid is not None else None
     rows = db.scalars(
         select(Notification)
         .where(Notification.student_id == student.id)
         .order_by(Notification.is_read, Notification.created_at.desc())
     ).all()
+    if allowed_deadline_ids is not None:
+        rows = [r for r in rows if r.deadline_id in allowed_deadline_ids]
     return [NotificationResponse.model_validate(r) for r in rows]
 
 

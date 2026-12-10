@@ -2,19 +2,14 @@ import io
 
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
+from sqlalchemy.orm import Session
+
+from tests.conftest import register_and_login
 
 
-def test_excel_commit_is_transactional_on_error(client: TestClient):
-    r = client.post(
-        "/api/auth/register",
-        json={
-            "email": "tx@example.com",
-            "password": "Password123!",
-            "full_name": "Tx User",
-            "role": "Student",
-        },
-    )
-    h = {"X-CSRF-Token": r.json()["csrf_token"]}
+def test_excel_commit_is_transactional_on_error(client: TestClient, db_session: Session):
+    auth = register_and_login(client, db_session, "tx@example.com", "Password123!", "Tx User")
+    h = {"X-CSRF-Token": auth["csrf_token"]}
     sid = client.post("/api/students", json={"full_name": "Tx User"}, headers=h).json()["id"]
 
     wb = Workbook()

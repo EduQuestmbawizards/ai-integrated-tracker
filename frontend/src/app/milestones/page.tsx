@@ -3,15 +3,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { CycleDates } from "@/components/CycleDates";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ApiError, trackerApi } from "@/lib/api";
+import { groupItemsByCollege } from "@/lib/groupByCollege";
 import type { Milestone, TrackerStatus } from "@/lib/types";
 import { useActiveStudent } from "@/lib/useActiveStudent";
 
 const STATUSES: TrackerStatus[] = ["Not started", "In progress", "Blocked", "Done", "Dropped"];
 
 export default function MilestonesPage() {
-  const { user, students, activeStudent, selectStudent, loading } = useActiveStudent(true);
+  const {
+    user,
+    students,
+    activeStudent,
+    selectStudent,
+    colleges,
+    activeCollegeId,
+    selectCollege,
+    loading,
+  } = useActiveStudent(true);
   const [items, setItems] = useState<Milestone[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,13 +45,13 @@ export default function MilestonesPage() {
     setBusy(true);
     setError(null);
     try {
-      setItems(await trackerApi.listMilestones(activeStudent.id));
+      setItems(await trackerApi.listMilestones(activeStudent.id, activeCollegeId || undefined));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load milestones.");
     } finally {
       setBusy(false);
     }
-  }, [activeStudent]);
+  }, [activeStudent, activeCollegeId]);
 
   useEffect(() => {
     load();
@@ -52,6 +63,7 @@ export default function MilestonesPage() {
     setError(null);
     try {
       await trackerApi.createMilestone(activeStudent.id, {
+        college_id: activeCollegeId && activeCollegeId !== "general" ? activeCollegeId : null,
         code,
         name,
         phase,
@@ -104,6 +116,9 @@ export default function MilestonesPage() {
       students={students}
       activeStudent={activeStudent}
       onSelectStudent={selectStudent}
+      colleges={colleges}
+      activeCollegeId={activeCollegeId}
+      onSelectCollege={selectCollege}
     >
       <div className="space-y-6">
         <div className="flex items-center justify-between border-b-2 border-[#000000] pb-3">
@@ -185,75 +200,81 @@ export default function MilestonesPage() {
           </button>
         </form>
 
-        <div className="border-2 border-[#000000] overflow-x-auto bg-[#FFFFFF]">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="border-b-2 border-[#000000] bg-[#C9A227]">
-                <th className="p-3 font-bold">ID</th>
-                <th className="p-3 font-bold">Name</th>
-                <th className="p-3 font-bold">Phase</th>
-                <th className="p-3 font-bold">Gate</th>
-                <th className="p-3 font-bold">Target</th>
-                <th className="p-3 font-bold">Days Left</th>
-                <th className="p-3 font-bold">Owner</th>
-                <th className="p-3 font-bold">Status</th>
-                <th className="p-3 font-bold">Pass Criteria</th>
-                <th className="p-3 font-bold">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {busy && items.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="p-4 text-center font-bold">Loading…</td>
-                </tr>
-              ) : items.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="p-6 text-center">No milestones yet. Add one above.</td>
-                </tr>
-              ) : (
-                items.map((m) => (
-                  <tr key={m.id} className="border-b border-[#000000]">
-                    <td className="p-3 font-bold">{m.code}</td>
-                    <td className="p-3 font-semibold">{m.name}</td>
-                    <td className="p-3">{m.phase}</td>
-                    <td className="p-3 font-bold">{m.is_gate ? "Yes" : "No"}</td>
-                    <td className="p-3 whitespace-nowrap">{m.target_date || "—"}</td>
-                    <td className="p-3 font-bold">
-                      {m.days_left !== null ? m.days_left : "—"}
-                    </td>
-                    <td className="p-3 font-bold">{m.owner_code}</td>
-                    <td className="p-3">
-                      <div className="flex flex-col gap-1">
-                        <StatusBadge status={m.status} />
-                        <select
-                          aria-label={`Status for ${m.name}`}
-                          value={m.status}
-                          onChange={(e) => handleStatusChange(m.id, e.target.value as TrackerStatus)}
-                          className="border border-[#000000] bg-[#FFFFFF] text-xs px-1 py-0.5"
-                        >
-                          {STATUSES.map((s) => (
-                            <option key={s} value={s}>{s}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </td>
-                    <td className="p-3 max-w-xs">{m.pass_criteria || "—"}</td>
-                    <td className="p-3">
-                      <button
-                        type="button"
-                        aria-label={`Delete ${m.name}`}
-                        onClick={() => handleDelete(m.id)}
-                        className="border border-[#000000] p-1 hover:bg-[#000000] hover:text-[#FFFFFF] cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
+        {busy && items.length === 0 ? (
+          <div className="border-2 border-[#000000] p-4 text-center font-bold bg-[#FFFFFF]">Loading…</div>
+        ) : items.length === 0 ? (
+          <div className="border-2 border-[#000000] p-6 text-center bg-[#FFFFFF]">No milestones yet. Add one above.</div>
+        ) : (
+          groupItemsByCollege(items, colleges, activeCollegeId).map((grp) => (
+            <div key={grp.key} className="border-2 border-[#000000] overflow-x-auto bg-[#FFFFFF]">
+              <div className="border-b-2 border-[#000000] bg-[#FFFFFF] px-4 py-2 font-bold text-sm flex items-center justify-between">
+                <span>{grp.label}</span>
+                <span>{grp.items.length} milestones</span>
+              </div>
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b-2 border-[#000000] bg-[#C9A227]">
+                    <th className="p-3 font-bold">ID</th>
+                    <th className="p-3 font-bold">Name</th>
+                    <th className="p-3 font-bold">Phase</th>
+                    <th className="p-3 font-bold">Gate</th>
+                    <th className="p-3 font-bold">Target</th>
+                    <th className="p-3 font-bold">Cycle Reference</th>
+                    <th className="p-3 font-bold">Days Left</th>
+                    <th className="p-3 font-bold">Owner</th>
+                    <th className="p-3 font-bold">Status</th>
+                    <th className="p-3 font-bold">Pass Criteria</th>
+                    <th className="p-3 font-bold">Actions</th>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody>
+                  {grp.items.map((m) => (
+                    <tr key={m.id} className="border-b border-[#000000]">
+                      <td className="p-3 font-bold">{m.code}</td>
+                      <td className="p-3 font-semibold">{m.name}</td>
+                      <td className="p-3">{m.phase}</td>
+                      <td className="p-3 font-bold">{m.is_gate ? "Yes" : "No"}</td>
+                      <td className="p-3 whitespace-nowrap">{m.target_date || "—"}</td>
+                      <td className="p-3 min-w-[260px]">
+                        <CycleDates cycleDates={m.cycle_dates} intake={activeStudent?.intake} compact />
+                      </td>
+                      <td className="p-3 font-bold">
+                        {m.days_left !== null ? m.days_left : "—"}
+                      </td>
+                      <td className="p-3 font-bold">{m.owner_code}</td>
+                      <td className="p-3">
+                        <div className="flex flex-col gap-1">
+                          <StatusBadge status={m.status} />
+                          <select
+                            aria-label={`Status for ${m.name}`}
+                            value={m.status}
+                            onChange={(e) => handleStatusChange(m.id, e.target.value as TrackerStatus)}
+                            className="border border-[#000000] bg-[#FFFFFF] text-xs px-1 py-0.5"
+                          >
+                            {STATUSES.map((s) => (
+                              <option key={s} value={s}>{s}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </td>
+                      <td className="p-3 max-w-xs">{m.pass_criteria || "—"}</td>
+                      <td className="p-3">
+                        <button
+                          type="button"
+                          aria-label={`Delete ${m.name}`}
+                          onClick={() => handleDelete(m.id)}
+                          className="border border-[#000000] p-1 hover:bg-[#000000] hover:text-[#FFFFFF] cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))
+        )}
       </div>
     </AppShell>
   );
