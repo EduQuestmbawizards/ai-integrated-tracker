@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
-const backendUrl = process.env.BACKEND_URL || "http://localhost:8000";
+const rawBackendUrl = (process.env.BACKEND_URL || "http://localhost:8000").trim();
+const backendUrl = rawBackendUrl.replace(/\/+$/, "").replace(/\/api$/i, "");
 
 const nextConfig: NextConfig = {
   experimental: {
