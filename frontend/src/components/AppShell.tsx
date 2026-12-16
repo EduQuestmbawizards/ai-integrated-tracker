@@ -71,7 +71,11 @@ export function AppShell({
             </Link>
             {activeStudent && (
               <span className="hidden md:inline-block text-xs font-semibold px-2.5 py-1 border border-[#000000] bg-[#C9A227] text-[#000000]">
-                {activeStudent.intake} · {activeStudent.target_country}
+                {activeStudent.intake} ·{" "}
+                {(activeCollegeId &&
+                  activeCollegeId !== "general" &&
+                  colleges.find((c) => c.id === activeCollegeId)?.country) ||
+                  activeStudent.target_country}
               </span>
             )}
           </div>

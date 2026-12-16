@@ -246,11 +246,7 @@ def resolve_university_candidates(
         ratio_short = SequenceMatcher(None, q, short_l).ratio()
         meaningful_words = [w for w in name_clean.split() if len(w) >= 3]
         q_words = [w for w in q_clean.split() if len(w) >= 3]
-        word_ratios = [
-            SequenceMatcher(None, qw, w).ratio()
-            for qw in q_words
-            for w in meaningful_words
-        ]
+        word_ratios = [SequenceMatcher(None, qw, w).ratio() for qw in q_words for w in meaningful_words]
         best = max(ratio_clean, ratio_short, max(word_ratios, default=0.0))
         if best >= 0.78:
             scored.append((best, uni))

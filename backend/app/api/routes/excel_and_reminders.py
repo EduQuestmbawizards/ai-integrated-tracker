@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
@@ -56,9 +56,7 @@ class StudentFileResponse(BaseModel):
 async def preview_excel(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.IMPORT_EXCEL)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.IMPORT_EXCEL)),
 ) -> dict:
     student, _, _ = ctx
     if not (file.filename or "").lower().endswith(".xlsx"):
@@ -79,9 +77,7 @@ async def commit_excel(
     file: UploadFile = File(...),
     duplicate_strategy: str = Form("skip"),
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.IMPORT_EXCEL)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.IMPORT_EXCEL)),
 ) -> dict:
     student, current_user, _ = ctx
     if not (file.filename or "").lower().endswith(".xlsx"):
@@ -99,8 +95,7 @@ async def commit_excel(
         student.id,
         file.filename or "import.xlsx",
         content,
-        file.content_type
-        or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        file.content_type or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         category="excel_import",
     )
     db.add(
@@ -108,8 +103,7 @@ async def commit_excel(
             student_id=student.id,
             uploaded_by_user_id=current_user.id,
             filename=safe_name,
-            content_type=file.content_type
-            or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            content_type=file.content_type or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             size_bytes=len(content),
             storage_backend=backend_name,
             storage_path=storage_path,
@@ -124,9 +118,7 @@ async def commit_excel(
 def export_excel(
     college_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EXPORT_EXCEL)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EXPORT_EXCEL)),
 ) -> Response:
     student, _, _ = ctx
     cid = _validate_college_id(student.id, college_id, db)
@@ -142,12 +134,17 @@ def export_excel(
 @router.get("/reminders", response_model=list[NotificationResponse])
 def list_reminders(
     college_id: str | None = Query(default=None),
+    as_of: date | None = Query(default=None),
     db: Session = Depends(get_db),
     ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.READ_ALL)),
 ) -> list[NotificationResponse]:
     student, _, _ = ctx
     cid = _validate_college_id(student.id, college_id, db)
-    now_utc = datetime.now(timezone.utc)
+    from app.services.calculations import IST_ZONE
+    from app.services.tracker_builder import is_notification_due
+
+    ref_today = as_of or datetime.now(IST_ZONE).date()
+    now_utc = datetime.combine(ref_today, datetime.min.time(), tzinfo=timezone.utc)
     deadlines = db.scalars(
         _apply_college_filter(
             select(Deadline).where(
@@ -164,17 +161,16 @@ def list_reminders(
 
     existing_keys = {
         (n.deadline_id, n.threshold_days)
-        for n in db.scalars(
-            select(Notification).where(Notification.student_id == student.id)
-        ).all()
+        for n in db.scalars(select(Notification).where(Notification.student_id == student.id)).all()
     }
 
     created_any = False
+    deadlines_with_notifs = {n_dl_id for (n_dl_id, _) in existing_keys}
     for d in deadlines:
-        _, _, days_left = compute_deadline_timing(
-            d.due_date, d.due_time, d.source_timezone, now_utc
-        )
-        for threshold in (30, 14, 7, 3, 1):
+        if d.id in deadlines_with_notifs:
+            continue
+        _, _, days_left = compute_deadline_timing(d.due_date, d.due_time, d.source_timezone, now_utc)
+        for threshold in (30, 14, 7, 2):
             if 0 <= days_left <= threshold and (d.id, threshold) not in existing_keys:
                 db.add(
                     Notification(
@@ -190,6 +186,9 @@ def list_reminders(
     if created_any:
         db.commit()
 
+    all_student_deadlines = {
+        d.id: d for d in db.scalars(select(Deadline).where(Deadline.student_id == student.id)).all()
+    }
     allowed_deadline_ids = {d.id for d in deadlines} if cid is not None else None
     rows = db.scalars(
         select(Notification)
@@ -198,7 +197,19 @@ def list_reminders(
     ).all()
     if allowed_deadline_ids is not None:
         rows = [r for r in rows if r.deadline_id in allowed_deadline_ids]
+    rows = [r for r in rows if is_notification_due(r, all_student_deadlines.get(r.deadline_id), ref_today)]
     return [NotificationResponse.model_validate(r) for r in rows]
+
+
+@router.get("/reminders/unread-count")
+def get_unread_reminder_count(
+    college_id: str | None = Query(default=None),
+    as_of: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.READ_ALL)),
+) -> dict[str, int]:
+    due_rows = list_reminders(college_id=college_id, as_of=as_of, db=db, ctx=ctx)
+    return {"unread_count": sum(1 for r in due_rows if not r.is_read)}
 
 
 @router.post("/reminders/{notification_id}/read", response_model=NotificationResponse)
@@ -225,9 +236,7 @@ def list_files(
 ) -> list[StudentFileResponse]:
     student, _, _ = ctx
     rows = db.scalars(
-        select(StudentFile)
-        .where(StudentFile.student_id == student.id)
-        .order_by(StudentFile.created_at.desc())
+        select(StudentFile).where(StudentFile.student_id == student.id).order_by(StudentFile.created_at.desc())
     ).all()
     return [StudentFileResponse.model_validate(r) for r in rows]
 
@@ -237,9 +246,7 @@ async def upload_file(
     file: UploadFile = File(...),
     category: str = Form("document"),
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> StudentFileResponse:
     student, current_user, _ = ctx
     content = await file.read()
@@ -292,9 +299,7 @@ def download_file(
 def delete_file(
     file_id: str,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> None:
     student, _, _ = ctx
     row = db.get(StudentFile, file_id)

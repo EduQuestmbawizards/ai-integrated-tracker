@@ -33,12 +33,8 @@ def list_students(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[StudentProfileResponse]:
-    owned = db.scalars(
-        select(StudentProfile).where(StudentProfile.owner_user_id == current_user.id)
-    ).all()
-    results: dict[str, StudentProfileResponse] = {
-        s.id: _serialize_student(s, "Student") for s in owned
-    }
+    owned = db.scalars(select(StudentProfile).where(StudentProfile.owner_user_id == current_user.id)).all()
+    results: dict[str, StudentProfileResponse] = {s.id: _serialize_student(s, "Student") for s in owned}
 
     accesses = db.scalars(
         select(StudentAccess).where(
@@ -97,9 +93,7 @@ def get_student(
 def update_student(
     payload: StudentProfileUpdate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.MANAGE_ACCESS)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.MANAGE_ACCESS)),
 ) -> StudentProfileResponse:
     student, _, role = ctx
     data = payload.model_dump(exclude_unset=True)
@@ -122,9 +116,7 @@ def update_student(
 def create_invite(
     payload: InviteCreateRequest,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.MANAGE_ACCESS)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.MANAGE_ACCESS)),
 ) -> InviteCreateResponse:
     student, _, _ = ctx
     settings = get_settings()
@@ -225,9 +217,7 @@ def list_members(
     ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.READ_ALL)),
 ) -> list[MemberResponse]:
     student, _, _ = ctx
-    members = db.scalars(
-        select(StudentAccess).where(StudentAccess.student_id == student.id)
-    ).all()
+    members = db.scalars(select(StudentAccess).where(StudentAccess.student_id == student.id)).all()
     return [MemberResponse.model_validate(m) for m in members]
 
 
@@ -235,9 +225,7 @@ def list_members(
 def revoke_member(
     access_id: str,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.MANAGE_ACCESS)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.MANAGE_ACCESS)),
 ) -> None:
     student, _, _ = ctx
     access = db.get(StudentAccess, access_id)

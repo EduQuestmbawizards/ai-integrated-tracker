@@ -57,7 +57,7 @@ export default function CollegesPage() {
   const [selectedFacts, setSelectedFacts] = useState<Record<string, "approve" | "reject">>({});
 
   const load = useCallback(async () => {
-    if (!activeStudent) return;
+    if (loading || !activeStudent) return;
     setBusy(true);
     setError(null);
     try {
@@ -67,7 +67,7 @@ export default function CollegesPage() {
     } finally {
       setBusy(false);
     }
-  }, [activeStudent, activeCollegeId]);
+  }, [loading, activeStudent, activeCollegeId]);
 
   useEffect(() => {
     load();
@@ -489,6 +489,61 @@ export default function CollegesPage() {
           </div>
         )}
 
+        {/* Selected University Summary Card */}
+        {(() => {
+          const visible = activeCollegeId === "general"
+            ? []
+            : activeCollegeId
+              ? items.filter((c) => c.id === activeCollegeId)
+              : items;
+          if (visible.length !== 1) return null;
+          const sc = visible[0];
+          const nextDl = sc.cycle_dates?.upcoming_date || sc.deadline_date || "Not announced";
+          const dlLeft = sc.cycle_dates?.days_left;
+          const cur = sc.cost_currency || "USD";
+          return (
+            <div className="border-2 border-[#000000] bg-[#FFFFFF] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#000000] pb-2">
+                <div>
+                  <h2 className="font-bold text-lg">{sc.canonical_name}</h2>
+                  <p className="text-xs font-semibold">
+                    {sc.program || "Program"} · {sc.country} · {sc.round}
+                  </p>
+                </div>
+                <span className="border border-[#000000] bg-[#C9A227] px-2.5 py-1 text-xs font-bold">
+                  {sc.application_status}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="border border-[#000000] p-2.5">
+                  <div className="font-bold uppercase">Next Deadline</div>
+                  <div className="font-bold text-sm mt-0.5">{nextDl}</div>
+                  <div>{dlLeft !== null && dlLeft !== undefined ? `${dlLeft} days left` : "Check official site"}</div>
+                </div>
+                <div className="border border-[#000000] p-2.5">
+                  <div className="font-bold uppercase">Tuition / Year-1 Cost</div>
+                  <div className="font-bold text-sm mt-0.5">
+                    {sc.cost !== null ? `${cur} ${sc.cost.toLocaleString()}` : "Not announced"}
+                  </div>
+                  <div>
+                    {sc.cost_inr !== null && sc.cost_inr !== undefined
+                      ? `~INR ${sc.cost_inr.toLocaleString()}`
+                      : sc.net_price_display}
+                  </div>
+                </div>
+                <div className="border border-[#000000] p-2.5">
+                  <div className="font-bold uppercase">Your Next 3 Steps</div>
+                  <ol className="list-decimal list-inside mt-0.5 space-y-0.5">
+                    <li>Verify deadlines & requirements</li>
+                    <li>Request references & prepare documents</li>
+                    <li>Submit 3 days before official deadline</li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Colleges Table */}
         <div className="border-2 border-[#000000] overflow-x-auto bg-[#FFFFFF]">
           <table className="w-full text-left border-collapse text-sm">
@@ -510,16 +565,27 @@ export default function CollegesPage() {
               </tr>
             </thead>
             <tbody>
-              {busy && items.length === 0 ? (
-                <tr>
-                  <td colSpan={12} className="p-4 text-center font-bold">Loading…</td>
-                </tr>
-              ) : items.length === 0 ? (
-                <tr>
-                  <td colSpan={12} className="p-6 text-center">No colleges yet. Resolve and add one above.</td>
-                </tr>
-              ) : (
-                items.map((c) => (
+              {(() => {
+                const visibleItems = activeCollegeId === "general"
+                  ? []
+                  : activeCollegeId
+                    ? items.filter((c) => c.id === activeCollegeId)
+                    : items;
+                if (busy && visibleItems.length === 0) {
+                  return (
+                    <tr>
+                      <td colSpan={12} className="p-4 text-center font-bold">Loading…</td>
+                    </tr>
+                  );
+                }
+                if (visibleItems.length === 0) {
+                  return (
+                    <tr>
+                      <td colSpan={12} className="p-6 text-center">No colleges yet. Resolve and add one above.</td>
+                    </tr>
+                  );
+                }
+                return visibleItems.map((c) => (
                   <tr key={c.id} className="border-b border-[#000000]">
                     <td className="p-3 font-bold">
                       {c.canonical_name}
@@ -549,7 +615,18 @@ export default function CollegesPage() {
                       </select>
                     </td>
                     <td className="p-3 whitespace-nowrap">
-                      {c.cost !== null ? `${activeStudent?.budget_currency || "USD"} ${c.cost.toLocaleString()}` : "—"}
+                      {c.cost !== null ? (
+                        <div>
+                          <div className="font-bold">
+                            {c.cost_currency || "USD"} {c.cost.toLocaleString()}
+                          </div>
+                          {c.cost_inr !== null && c.cost_inr !== undefined && (
+                            <div className="text-[11px]">~INR {c.cost_inr.toLocaleString()}</div>
+                          )}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td className="p-3 font-bold whitespace-nowrap">{c.net_price_display}</td>
                     <td className="p-3 font-bold">
@@ -577,8 +654,8 @@ export default function CollegesPage() {
                       </div>
                     </td>
                   </tr>
-                ))
-              )}
+                ));
+              })()}
             </tbody>
           </table>
         </div>

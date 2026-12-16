@@ -63,8 +63,8 @@ export function useActiveStudent(redirectIfEmpty = true) {
         const savedId =
           typeof window !== "undefined" ? window.localStorage.getItem(STORAGE_KEY) : null;
         const found = list.find((s) => s.id === savedId) || list[0];
-        setActiveStudent(found);
         await loadCollegesForStudent(found.id);
+        setActiveStudent(found);
       }
     } catch {
       router.replace("/login");

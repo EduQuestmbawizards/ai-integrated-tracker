@@ -38,9 +38,7 @@ class AIProviderAdapter(Protocol):
         applicant_type: str,
     ) -> ProviderResearchResult: ...
 
-    def resolve_unknown_university(
-        self, query: str, country_hint: str
-    ) -> list[UniversityCandidate]: ...
+    def resolve_unknown_university(self, query: str, country_hint: str) -> list[UniversityCandidate]: ...
 
 
 def build_research_cache_key(
@@ -222,9 +220,7 @@ class OpenAIResearchAdapter:
             raw_text=raw_text,
         )
 
-    def resolve_unknown_university(
-        self, query: str, country_hint: str
-    ) -> list[UniversityCandidate]:
+    def resolve_unknown_university(self, query: str, country_hint: str) -> list[UniversityCandidate]:
         prompt = (
             f"Find up to 6 real universities anywhere in the world matching '{query}' "
             f"(optional country hint: '{country_hint or 'worldwide'}'). "
@@ -293,9 +289,7 @@ class GeminiResearchAdapter:
             raw_text=raw_text,
         )
 
-    def resolve_unknown_university(
-        self, query: str, country_hint: str
-    ) -> list[UniversityCandidate]:
+    def resolve_unknown_university(self, query: str, country_hint: str) -> list[UniversityCandidate]:
         prompt = (
             f"Find up to 6 real universities anywhere in the world matching '{query}' "
             f"(optional country hint: '{country_hint or 'worldwide'}'). "
@@ -330,9 +324,7 @@ def _extract_groq_citations(message: object) -> list[str]:
         )
         if not sr:
             continue
-        results = (
-            sr.get("results") if isinstance(sr, dict) else getattr(sr, "results", None)
-        ) or []
+        results = (sr.get("results") if isinstance(sr, dict) else getattr(sr, "results", None)) or []
         for item in results:
             u = item.get("url") if isinstance(item, dict) else getattr(item, "url", None)
             if u:
@@ -376,9 +368,7 @@ class GroqResearchAdapter:
             raw_text=raw_text,
         )
 
-    def resolve_unknown_university(
-        self, query: str, country_hint: str
-    ) -> list[UniversityCandidate]:
+    def resolve_unknown_university(self, query: str, country_hint: str) -> list[UniversityCandidate]:
         prompt = (
             f"Find up to 6 real universities anywhere in the world matching '{query}' "
             f"(optional country hint: '{country_hint or 'worldwide'}'). "

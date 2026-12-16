@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
@@ -16,10 +16,7 @@ from app.models.models import (
     AIResearchFact,
     AIResearchRun,
     College,
-    Deadline,
-    Milestone,
     StudentProfile,
-    Task,
     User,
 )
 from app.schemas.ai import (
@@ -32,9 +29,10 @@ from app.schemas.ai import (
     ResolveUniversityResponse,
 )
 from app.schemas.search_report import (
-    AddToTrackerPreviewItem,
     AddToTrackerRequest,
     AddToTrackerResponse,
+    ProgramCheckRequest,
+    ProgramCheckResponse,
     SearchAllRequest,
     SearchAllResponse,
     SearchSectionRequest,
@@ -43,6 +41,7 @@ from app.schemas.search_report import (
 from app.services.ai_provider import build_research_cache_key, get_ai_adapter
 from app.services.search_report_service import (
     build_simple_pdf,
+    check_program_exists,
     run_search_all_sections,
     run_search_section,
 )
@@ -183,9 +182,7 @@ def run_research(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(
-                status_code=502, detail=f"AI provider request failed: {exc}"
-            ) from exc
+            raise HTTPException(status_code=502, detail=f"AI provider request failed: {exc}") from exc
 
         structured = result.structured
         citations = result.citations
@@ -295,9 +292,7 @@ def approve_research_facts(
     run_id: str,
     payload: ApproveFactsRequest,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.APPROVE_AI)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.APPROVE_AI)),
 ) -> AIResearchRunResponse:
     student, _, _ = ctx
     run = db.get(AIResearchRun, run_id)
@@ -322,9 +317,7 @@ def approve_research_facts(
                         cleaned = fact.proposed_value.replace(",", "").replace("$", "").strip()
                         college.cost = float(cleaned)
                     except ValueError:
-                        college.notes = (
-                            f"{college.notes}\n[Fees] {fact.proposed_value}".strip()
-                        )
+                        college.notes = f"{college.notes}\n[Fees] {fact.proposed_value}".strip()
                 else:
                     line = f"[{fact.category}:{fact.field_key}] {fact.proposed_value} ({fact.verification_status})"
                     if line not in college.notes:
@@ -372,6 +365,38 @@ def _format_ai_error(exc: Exception) -> str:
     return "AI search failed. Please retry in a few seconds."
 
 
+@router.post("/check-program", response_model=ProgramCheckResponse)
+def check_program(
+    payload: ProgramCheckRequest,
+    db: Session = Depends(get_db),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.RUN_AI)),
+) -> ProgramCheckResponse:
+    student, current_user, _ = ctx
+    res = check_program_exists(payload)
+    db.add(
+        AIResearchRun(
+            student_id=student.id,
+            provider=res.provider or get_settings().ai_provider,
+            model=res.model or get_settings().openai_model,
+            query_payload={
+                "canonical_name": payload.canonical_name,
+                "course": payload.course,
+                "section": "check_program",
+            },
+            raw_response={
+                "status": res.status,
+                "error_reason": res.reason if res.status == "could_not_verify" else "",
+            },
+            status="Completed" if res.status != "could_not_verify" else "Partial",
+            tokens_used=res.tokens_used,
+            sources=[res.source_url] if res.source_url else [],
+            created_by_user_id=current_user.id,
+        )
+    )
+    db.commit()
+    return res
+
+
 @router.post("/search-report/section", response_model=SearchSectionResponse)
 def search_report_section(
     payload: SearchSectionRequest,
@@ -394,9 +419,36 @@ def search_report_section(
     try:
         res = run_search_section(payload, db)
     except ValueError as exc:
+        db.add(
+            AIResearchRun(
+                student_id=student.id,
+                provider=settings.ai_provider,
+                model=settings.openai_model,
+                query_payload={"canonical_name": payload.canonical_name, "section": payload.section},
+                raw_response={"error_reason": str(exc)[:300]},
+                status="Error",
+                sources=[],
+                created_by_user_id=current_user.id,
+            )
+        )
+        db.commit()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=_format_ai_error(exc)) from exc
+        err_msg = _format_ai_error(exc)
+        db.add(
+            AIResearchRun(
+                student_id=student.id,
+                provider=settings.ai_provider,
+                model=settings.openai_model,
+                query_payload={"canonical_name": payload.canonical_name, "section": payload.section},
+                raw_response={"error_reason": f"{type(exc).__name__}: {str(exc)[:300]}"},
+                status="Error",
+                sources=[],
+                created_by_user_id=current_user.id,
+            )
+        )
+        db.commit()
+        raise HTTPException(status_code=502, detail=err_msg) from exc
 
     db.add(
         AIResearchRun(
@@ -437,15 +489,40 @@ def search_report_all(
     try:
         res = run_search_all_sections(payload, db)
     except ValueError as exc:
+        db.add(
+            AIResearchRun(
+                student_id=student.id,
+                provider=settings.ai_provider,
+                model=settings.openai_model,
+                query_payload={"canonical_name": payload.canonical_name, "section": "all"},
+                raw_response={"error_reason": str(exc)[:300]},
+                status="Error",
+                sources=[],
+                created_by_user_id=current_user.id,
+            )
+        )
+        db.commit()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=_format_ai_error(exc)) from exc
+        err_msg = _format_ai_error(exc)
+        db.add(
+            AIResearchRun(
+                student_id=student.id,
+                provider=settings.ai_provider,
+                model=settings.openai_model,
+                query_payload={"canonical_name": payload.canonical_name, "section": "all"},
+                raw_response={"error_reason": f"{type(exc).__name__}: {str(exc)[:300]}"},
+                status="Error",
+                sources=[],
+                created_by_user_id=current_user.id,
+            )
+        )
+        db.commit()
+        raise HTTPException(status_code=502, detail=err_msg) from exc
 
+    err_secs = {k: v.error_reason for k, v in res.sections.items() if v.section_status == "ERROR"}
     all_srcs = res.sources or [
-        it.source_url
-        for sec_resp in res.sections.values()
-        for it in sec_resp.items
-        if it.source_url
+        it.source_url for sec_resp in res.sections.values() for it in sec_resp.items if it.source_url
     ]
     db.add(
         AIResearchRun(
@@ -453,8 +530,11 @@ def search_report_all(
             provider=res.provider,
             model=res.model,
             query_payload={"canonical_name": payload.canonical_name, "section": "all"},
-            raw_response={"sections": list(res.sections.keys())},
-            status="Completed",
+            raw_response={
+                "sections": list(res.sections.keys()),
+                "errors": err_secs,
+            },
+            status="Partial" if err_secs else "Completed",
             tokens_used=res.tokens_used,
             sources=list(dict.fromkeys(all_srcs))[:25],
             created_by_user_id=current_user.id,
@@ -484,6 +564,7 @@ def list_ai_call_logs(
             "college_name": str((r.query_payload or {}).get("canonical_name") or ""),
             "section": str((r.query_payload or {}).get("section") or "research"),
             "status": r.status,
+            "error_reason": str((r.raw_response or {}).get("error_reason") or ""),
             "tokens_used": r.tokens_used,
             "sources": r.sources or [],
             "created_at": r.created_at.isoformat(),
@@ -496,443 +577,12 @@ def list_ai_call_logs(
 def add_search_report_to_tracker(
     payload: AddToTrackerRequest,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_TRACKER)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_TRACKER)),
 ) -> AddToTrackerResponse:
     student, _, _ = ctx
+    from app.services.tracker_builder import build_and_commit_tracker
 
-    existing_colleges = {
-        c.canonical_name.lower()
-        for c in db.scalars(select(College).where(College.student_id == student.id)).all()
-    }
-    existing_deadlines = {
-        (d.school_name.lower(), d.item.lower(), str(d.due_date), d.cycle_group)
-        for d in db.scalars(select(Deadline).where(Deadline.student_id == student.id)).all()
-    }
-    existing_tasks = {
-        t.title.lower()
-        for t in db.scalars(select(Task).where(Task.student_id == student.id)).all()
-    }
-    existing_milestones = db.scalars(
-        select(Milestone).where(Milestone.student_id == student.id)
-    ).all()
-    existing_milestone_names = {m.name.lower() for m in existing_milestones}
-
-    today_d = date.today()
-    preview_items: list[AddToTrackerPreviewItem] = []
-    col_dup = payload.canonical_name.strip().lower() in existing_colleges
-    preview_items.append(
-        AddToTrackerPreviewItem(
-            kind="college",
-            title=payload.canonical_name,
-            detail=f"{payload.program or 'General'} ({payload.country})",
-            is_duplicate=col_dup,
-        )
-    )
-
-    valid_deadlines: list[dict] = []
-    for d in payload.deadlines:
-        item_name = str(d.get("label") or d.get("item") or "").strip()
-        off_str = str(d.get("official_date") or "").strip().replace("\u2011", "-")
-        exp_str = str(d.get("expected_date") or "").strip().replace("\u2011", "-")
-        due_str = str(d.get("due_date") or off_str or exp_str).strip().replace("\u2011", "-")
-        if not item_name or not due_str:
-            continue
-        try:
-            due_d = date.fromisoformat(due_str)
-        except ValueError:
-            continue
-        off_d: date | None = None
-        exp_d: date | None = None
-        if off_str:
-            try:
-                off_d = date.fromisoformat(off_str)
-            except ValueError:
-                off_d = None
-        if exp_str:
-            try:
-                exp_d = date.fromisoformat(exp_str)
-            except ValueError:
-                exp_d = None
-
-        is_est = bool(d.get("is_estimated", False))
-        src_tag = str(
-            d.get("source_tag")
-            or ("Expected (estimated from last year)" if is_est else "Official")
-        )
-        if off_d is None and exp_d is None:
-            if is_est or "Unofficial" in src_tag:
-                exp_d = due_d
-            else:
-                off_d = due_d
-
-        c_group = str(d.get("cycle_group") or "")
-        if c_group not in ("passed", "current", "next_cycle"):
-            c_group = "next_cycle" if is_est else ("passed" if due_d < today_d else "current")
-        is_dup = (
-            payload.canonical_name.lower(),
-            item_name.lower(),
-            str(due_d),
-            c_group,
-        ) in existing_deadlines
-        est_tag = f" [{src_tag}]"
-        preview_items.append(
-            AddToTrackerPreviewItem(
-                kind="deadline",
-                title=f"{payload.canonical_name}: {item_name}",
-                detail=f"{due_d} ({c_group}){est_tag}",
-                is_duplicate=is_dup,
-            )
-        )
-        valid_deadlines.append(
-            {
-                **d,
-                "_item": item_name,
-                "_due_date": due_d,
-                "_official_date": off_d,
-                "_expected_date": exp_d,
-                "_source_tag": src_tag,
-                "_is_estimated": is_est,
-                "_estimate_basis": str(d.get("estimate_basis") or ""),
-                "_cycle_group": c_group,
-                "_dup": is_dup,
-            }
-        )
-
-    # Only use official (or user-confirmed estimated) deadlines for Milestones & Task due dates
-    actionable_deadlines = [
-        vd for vd in valid_deadlines if not vd["_is_estimated"] or payload.confirm_estimated
-    ]
-
-    def _match_deadline_info(text: str) -> tuple[date | None, bool]:
-        if not actionable_deadlines:
-            return None, False
-        upcoming_official = [
-            vd for vd in actionable_deadlines if vd["_due_date"] >= today_d and not vd["_is_estimated"]
-        ]
-        upcoming_est = [
-            vd for vd in actionable_deadlines if vd["_due_date"] >= today_d and vd["_is_estimated"]
-        ]
-        pool = upcoming_official or upcoming_est or actionable_deadlines
-        low = text.lower()
-        for kw_group in (
-            ("portfolio", "supplement", "audition", "slideroom", "film"),
-            ("fafsa", "css", "aid", "scholarship", "financial"),
-            ("regular", "early", "ucas", "application", "submit", "portal", "document", "fee"),
-        ):
-            if any(kw in low for kw in kw_group):
-                for vd in pool:
-                    if any(kw in vd["_item"].lower() for kw in kw_group):
-                        return vd["_due_date"], bool(vd["_is_estimated"])
-        return pool[0]["_due_date"], bool(pool[0]["_is_estimated"])
-
-    def _compute_task_dates(
-        official_d: date | None, is_estimated: bool = False
-    ) -> tuple[date | None, str, str]:
-        """Return (internal_due_date, target_label, task_status)."""
-        if official_d is None:
-            return None, "Internal target", "Not started"
-        if official_d < today_d:
-            return official_d, "Closed for this cycle", "Closed for this cycle"
-        internal = official_d - timedelta(days=payload.internal_lead_days)
-        if internal < today_d:
-            internal = today_d
-        label = "Expected target" if is_estimated else "Internal target"
-        return internal, label, "Not started"
-
-    upcoming_official_first = [
-        vd for vd in actionable_deadlines if vd["_due_date"] >= today_d and not vd["_is_estimated"]
-    ] + [
-        vd for vd in actionable_deadlines if vd["_due_date"] >= today_d and vd["_is_estimated"]
-    ]
-    primary_deadline_date: date | None = (
-        upcoming_official_first[0]["_due_date"]
-        if upcoming_official_first
-        else (actionable_deadlines[0]["_due_date"] if actionable_deadlines else None)
-    )
-
-    # Auto-build Milestones from current official or confirmed-estimated upcoming deadlines
-    short_label = payload.short_name.strip() or payload.canonical_name.strip()
-    candidate_milestones: list[dict] = list(payload.milestones)
-    if not candidate_milestones:
-        if payload.generate_full_milestones:
-            anchor = primary_deadline_date or (today_d + timedelta(days=90))
-            if anchor < today_d:
-                anchor = today_d + timedelta(days=90)
-            template = [
-                ("Research done", "Research", True, -60),
-                ("Shortlist confirmed", "Planning", True, -52),
-                ("Test scores ready", "Tests", False, -42),
-                ("Documents collected", "Documents", False, -35),
-                ("LORs requested", "Recommendations", False, -30),
-                ("SOP / essay drafted", "Essays", False, -21),
-                ("Application form filled", "Application", False, -14),
-                ("Fee paid / waiver", "Application", False, -7),
-                ("Submitted", "Application", True, 0),
-                ("Verification / decision", "Decision", False, 30),
-                ("Financial aid", "Financial Aid", False, 14),
-                ("Enrollment deposit", "Enrollment", False, 60),
-            ]
-            for m_title, m_phase, m_gate, offset_d in template:
-                t_d = anchor + timedelta(days=offset_d)
-                if offset_d <= 0 and t_d < today_d:
-                    t_d = today_d
-                candidate_milestones.append(
-                    {
-                        "name": f"{short_label}: {m_title}",
-                        "phase": m_phase,
-                        "is_gate": m_gate,
-                        "target_date": t_d,
-                        "pass_criteria": f"{m_title} completed for {payload.canonical_name}",
-                    }
-                )
-        else:
-            for vd in upcoming_official_first[:3]:
-                est_prefix = "Expected (Next Cycle)" if vd["_is_estimated"] else "Official"
-                candidate_milestones.append(
-                    {
-                        "name": f"{short_label}: {vd['_item']}",
-                        "phase": "Application" if "aid" not in vd["_item"].lower() else "Financial Aid",
-                        "is_gate": True,
-                        "target_date": vd["_due_date"],
-                        "pass_criteria": f"{est_prefix} submission before {vd['_due_date']}",
-                    }
-                )
-
-    valid_milestones: list[dict] = []
-    for m in candidate_milestones:
-        m_name = str(m.get("name") or "").strip()
-        if not m_name:
-            continue
-        t_date = m.get("target_date")
-        if isinstance(t_date, str) and t_date.strip():
-            try:
-                t_date = date.fromisoformat(t_date.strip().replace("\u2011", "-"))
-            except ValueError:
-                t_date, _ = _match_deadline_info(m_name)
-        elif not isinstance(t_date, date):
-            t_date, _ = _match_deadline_info(m_name)
-        is_dup = m_name.lower() in existing_milestone_names
-        preview_items.append(
-            AddToTrackerPreviewItem(
-                kind="milestone",
-                title=m_name,
-                detail=f"Target: {t_date}" if t_date else "No date found",
-                is_duplicate=is_dup,
-            )
-        )
-        valid_milestones.append(
-            {
-                "name": m_name,
-                "phase": str(m.get("phase") or "Application"),
-                "is_gate": bool(m.get("is_gate", True)),
-                "target_date": t_date,
-                "pass_criteria": str(m.get("pass_criteria") or ""),
-                "_dup": is_dup,
-            }
-        )
-
-    valid_tasks: list[dict] = []
-    for idx, t in enumerate(payload.tasks, start=1):
-        title = str(t.get("title") or t.get("label") or "").strip()
-        if not title:
-            continue
-        official_d: date | None = None
-        is_est_task = False
-        raw_due = str(t.get("due_date") or "").strip().replace("\u2011", "-")
-        if raw_due:
-            try:
-                official_d = date.fromisoformat(raw_due)
-            except ValueError:
-                official_d = None
-        if official_d is None:
-            official_d, is_est_task = _match_deadline_info(f"{title} {t.get('detail', '')}")
-
-        internal_due, t_label, t_status = _compute_task_dates(official_d, is_est_task)
-        is_dup = title.lower() in existing_tasks
-        detail_str = (
-            f"{t_label}: {internal_due} ({'Expected' if is_est_task else 'Official'}: {official_d})"
-            if official_d
-            else str(t.get("detail") or "")
-        )
-        preview_items.append(
-            AddToTrackerPreviewItem(
-                kind="task",
-                title=title,
-                detail=detail_str,
-                is_duplicate=is_dup,
-            )
-        )
-        valid_tasks.append(
-            {
-                "title": title,
-                "idx": idx,
-                "official_deadline": None if is_est_task else official_d,
-                "due_date": internal_due,
-                "target_label": t_label,
-                "status": t_status,
-                "effort_hours": (
-                    3.0
-                    if any(k in title.lower() for k in ("essay", "sop", "portfolio", "lor"))
-                    else (1.5 if any(k in title.lower() for k in ("fee", "pay", "score")) else 2.0)
-                ),
-                "dependencies": (
-                    f"{short_label}: Fill form"
-                    if any(k in title.lower() for k in ("submit", "upload", "fee"))
-                    and idx > 1
-                    else ""
-                ),
-                "_dup": is_dup,
-            }
-        )
-
-    if payload.preview_only:
-        return AddToTrackerResponse(preview_only=True, items=preview_items)
-
-    created_college = False
-    created_milestones = 0
-    created_deadlines = 0
-    created_tasks = 0
-    skipped = 0
-
-    college_obj = db.scalar(
-        select(College).where(
-            College.student_id == student.id,
-            College.canonical_name == payload.canonical_name.strip(),
-        )
-    )
-    if not col_dup and college_obj is None:
-        college_obj = College(
-            student_id=student.id,
-            canonical_name=payload.canonical_name.strip(),
-            short_name=payload.short_name.strip(),
-            country=payload.country.strip() or "USA",
-            official_domain=payload.official_domain.strip(),
-            program=payload.program.strip(),
-            deadline_date=primary_deadline_date,
-            cost=payload.cost_year_one,
-        )
-        db.add(college_obj)
-        db.flush()
-        created_college = True
-    else:
-        if (
-            college_obj is not None
-            and primary_deadline_date is not None
-            and primary_deadline_date >= today_d
-            and (college_obj.deadline_date is None or college_obj.deadline_date < today_d)
-        ):
-            college_obj.deadline_date = primary_deadline_date
-        skipped += 1
-
-    m_count = len(existing_milestones)
-    created_milestone_ids: list[str] = []
-    for m in valid_milestones:
-        if m["_dup"]:
-            skipped += 1
-            continue
-        m_count += 1
-        m_obj = Milestone(
-            student_id=student.id,
-            college_id=college_obj.id if college_obj else None,
-            cycle="target",
-            code=f"M{m_count}",
-            name=m["name"],
-            phase=m["phase"],
-            is_gate=m["is_gate"],
-            target_date=m["target_date"],
-            pass_criteria=m["pass_criteria"],
-            owner_code=payload.owner_code or "S",
-            status="Not started",
-        )
-        db.add(m_obj)
-        db.flush()
-        created_milestone_ids.append(m_obj.id)
-        created_milestones += 1
-
-    for d in valid_deadlines:
-        if d["_dup"]:
-            skipped += 1
-            continue
-        is_est = d["_is_estimated"]
-        is_opening = any(
-            k in d["_item"].lower()
-            for k in ("open", "opens", "start date", "application start", "launch")
-        )
-        db.add(
-            Deadline(
-                student_id=student.id,
-                college_id=college_obj.id if college_obj else None,
-                school_name=payload.canonical_name.strip(),
-                item=d["_item"],
-                due_date=d["_due_date"],
-                official_date=d["_official_date"],
-                expected_date=d["_expected_date"],
-                source_tag=d["_source_tag"],
-                due_time=d.get("due_time"),
-                source_timezone=d.get("source_timezone"),
-                deadline_type=("Opening" if is_opening else ("Official" if not is_est else "Internal target")),
-                # Estimated dates are NEVER marked verified
-                is_verified=(False if is_est else d.get("verification_status") == "Verified"),
-                is_estimated=is_est,
-                estimate_basis=d["_estimate_basis"],
-                cycle_group=d["_cycle_group"],
-                cycle=("previous" if d["_cycle_group"] == "passed" else "target"),
-                source_url=str(d.get("source_url") or ""),
-                source_title=str(d.get("source_title") or ""),
-                confidence=d.get("confidence"),
-                # Do not create reminders for opening dates, Unverified dates, or unconfirmed estimated dates
-                reminders_enabled=(
-                    False
-                    if (is_opening or d["_source_tag"] == "Unverified")
-                    else (payload.confirm_estimated if is_est else True)
-                ),
-            )
-        )
-        created_deadlines += 1
-
-    college_wbs_idx = len(existing_colleges) + (1 if created_college else 0)
-    if college_wbs_idx < 1:
-        college_wbs_idx = 1
-    first_milestone_id = created_milestone_ids[0] if created_milestone_ids else None
-    for t_seq, t in enumerate(valid_tasks, start=1):
-        if t["_dup"]:
-            skipped += 1
-            continue
-        is_prev_task = t["status"] == "Closed for this cycle"
-        db.add(
-            Task(
-                student_id=student.id,
-                college_id=college_obj.id if college_obj else None,
-                milestone_id=first_milestone_id,
-                cycle=("previous" if is_prev_task else "target"),
-                is_archived=is_prev_task,
-                number=f"{college_wbs_idx}.{t_seq}",
-                title=t["title"],
-                owner_code=payload.owner_code or "S",
-                start_date=today_d if (t["due_date"] and not is_prev_task) else None,
-                due_date=t["due_date"],
-                official_deadline=t["official_deadline"],
-                target_label=t["target_label"],
-                dependencies=t.get("dependencies", ""),
-                effort_hours=t.get("effort_hours"),
-                status=t["status"],
-            )
-        )
-        created_tasks += 1
-
-    db.commit()
-    return AddToTrackerResponse(
-        preview_only=False,
-        college_id=college_obj.id if college_obj else None,
-        items=preview_items,
-        created_college=created_college,
-        created_milestones=created_milestones,
-        created_deadlines=created_deadlines,
-        created_tasks=created_tasks,
-        skipped_duplicates=skipped,
-    )
+    return build_and_commit_tracker(payload=payload, student=student, db=db)
 
 
 @router.post("/search-report/pdf")

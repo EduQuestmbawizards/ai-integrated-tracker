@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { CycleDates } from "@/components/CycleDates";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ApiError, trackerApi } from "@/lib/api";
 import { groupItemsByCollege } from "@/lib/groupByCollege";
@@ -41,7 +40,7 @@ export default function MilestonesPage() {
   }, [user]);
 
   const load = useCallback(async () => {
-    if (!activeStudent) return;
+    if (loading || !activeStudent) return;
     setBusy(true);
     setError(null);
     try {
@@ -51,7 +50,7 @@ export default function MilestonesPage() {
     } finally {
       setBusy(false);
     }
-  }, [activeStudent, activeCollegeId]);
+  }, [loading, activeStudent, activeCollegeId]);
 
   useEffect(() => {
     load();
@@ -218,9 +217,7 @@ export default function MilestonesPage() {
                     <th className="p-3 font-bold">Name</th>
                     <th className="p-3 font-bold">Phase</th>
                     <th className="p-3 font-bold">Gate</th>
-                    <th className="p-3 font-bold">Target</th>
-                    <th className="p-3 font-bold">Cycle Reference</th>
-                    <th className="p-3 font-bold">Days Left</th>
+                    <th className="p-3 font-bold">Date / Status</th>
                     <th className="p-3 font-bold">Owner</th>
                     <th className="p-3 font-bold">Status</th>
                     <th className="p-3 font-bold">Pass Criteria</th>
@@ -234,12 +231,36 @@ export default function MilestonesPage() {
                       <td className="p-3 font-semibold">{m.name}</td>
                       <td className="p-3">{m.phase}</td>
                       <td className="p-3 font-bold">{m.is_gate ? "Yes" : "No"}</td>
-                      <td className="p-3 whitespace-nowrap">{m.target_date || "—"}</td>
-                      <td className="p-3 min-w-[260px]">
-                        <CycleDates cycleDates={m.cycle_dates} intake={activeStudent?.intake} compact />
-                      </td>
-                      <td className="p-3 font-bold">
-                        {m.days_left !== null ? m.days_left : "—"}
+                      <td className="p-3 whitespace-nowrap">
+                        <div className="font-bold">{m.target_date || "Waiting for deadline"}</div>
+                        <div className="text-[11px] flex items-center gap-1.5 mt-0.5">
+                          <span>{m.days_left !== null ? `${m.days_left}d left` : "—"}</span>
+                          {m.cycle_dates?.upcoming_status && m.cycle_dates.upcoming_status !== "Not found" && (
+                            <span className="border border-[#000000] px-1 bg-[#C9A227] font-bold">
+                              {m.cycle_dates.upcoming_status}
+                            </span>
+                          )}
+                        </div>
+                        {m.cycle_dates && (m.cycle_dates.previous_date || m.cycle_dates.source_url) && (
+                          <details className="text-[11px] mt-1">
+                            <summary className="cursor-pointer underline font-semibold">Details</summary>
+                            <div className="mt-1 space-y-0.5">
+                              {m.cycle_dates.previous_date && (
+                                <div>Prev cycle: {m.cycle_dates.previous_date}</div>
+                              )}
+                              {m.cycle_dates.source_url && (
+                                <a
+                                  href={m.cycle_dates.source_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="underline break-all"
+                                >
+                                  Source
+                                </a>
+                              )}
+                            </div>
+                          </details>
+                        )}
                       </td>
                       <td className="p-3 font-bold">{m.owner_code}</td>
                       <td className="p-3">

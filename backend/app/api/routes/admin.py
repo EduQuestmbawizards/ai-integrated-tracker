@@ -50,9 +50,7 @@ def list_admin_users(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> list[dict]:
-    users = db.scalars(
-        select(User).where(User.role != "Admin").order_by(User.created_at.desc())
-    ).all()
+    users = db.scalars(select(User).where(User.role != "Admin").order_by(User.created_at.desc())).all()
     q_l = q.strip().lower()
     st_l = status_filter.strip().lower()
 
@@ -60,19 +58,10 @@ def list_admin_users(
     for u in users:
         if st_l and u.approval_status.lower() != st_l:
             continue
-        if q_l and (
-            q_l not in u.full_name.lower()
-            and q_l not in u.email.lower()
-            and q_l not in u.phone.lower()
-        ):
+        if q_l and (q_l not in u.full_name.lower() and q_l not in u.email.lower() and q_l not in u.phone.lower()):
             continue
-        profiles = db.scalars(
-            select(StudentProfile).where(StudentProfile.owner_user_id == u.id)
-        ).all()
-        col_count = sum(
-            len(db.scalars(select(College).where(College.student_id == p.id)).all())
-            for p in profiles
-        )
+        profiles = db.scalars(select(StudentProfile).where(StudentProfile.owner_user_id == u.id)).all()
+        col_count = sum(len(db.scalars(select(College).where(College.student_id == p.id)).all()) for p in profiles)
         out.append(
             {
                 "id": u.id,
@@ -101,25 +90,15 @@ def get_admin_user_detail(
     if not u or u.role == "Admin":
         raise HTTPException(status_code=404, detail="User not found")
 
-    profiles = db.scalars(
-        select(StudentProfile).where(StudentProfile.owner_user_id == u.id)
-    ).all()
+    profiles = db.scalars(select(StudentProfile).where(StudentProfile.owner_user_id == u.id)).all()
 
     profile_bundles: list[dict] = []
     for p in profiles:
         cd_map = _college_cycle_dates_map(p, db)
-        cols = db.scalars(
-            select(College).where(College.student_id == p.id).order_by(College.canonical_name)
-        ).all()
-        ms = db.scalars(
-            select(Milestone).where(Milestone.student_id == p.id).order_by(Milestone.sort_order)
-        ).all()
-        ts = db.scalars(
-            select(Task).where(Task.student_id == p.id).order_by(Task.sort_order, Task.number)
-        ).all()
-        dls = db.scalars(
-            select(Deadline).where(Deadline.student_id == p.id).order_by(Deadline.due_date)
-        ).all()
+        cols = db.scalars(select(College).where(College.student_id == p.id).order_by(College.canonical_name)).all()
+        ms = db.scalars(select(Milestone).where(Milestone.student_id == p.id).order_by(Milestone.sort_order)).all()
+        ts = db.scalars(select(Task).where(Task.student_id == p.id).order_by(Task.sort_order, Task.number)).all()
+        dls = db.scalars(select(Deadline).where(Deadline.student_id == p.id).order_by(Deadline.due_date)).all()
         grs = db.scalars(
             select(Grade).where(Grade.student_id == p.id).order_by(Grade.sort_order, Grade.subject)
         ).all()
@@ -177,9 +156,7 @@ def grant_student_access(
     db.commit()
     db.refresh(u)
 
-    email_log = send_and_log_email(
-        db, "access_granted", u, app_url_override=resolve_request_app_url(request)
-    )
+    email_log = send_and_log_email(db, "access_granted", u, app_url_override=resolve_request_app_url(request))
     return {
         "id": u.id,
         "approval_status": u.approval_status,
@@ -224,9 +201,7 @@ def delete_student_and_user(
         raise HTTPException(status_code=404, detail="User not found")
 
     deleted_email = u.email
-    profiles = db.scalars(
-        select(StudentProfile).where(StudentProfile.owner_user_id == u.id)
-    ).all()
+    profiles = db.scalars(select(StudentProfile).where(StudentProfile.owner_user_id == u.id)).all()
     for p in profiles:
         db.execute(delete(Notification).where(Notification.student_id == p.id))
         db.execute(delete(Task).where(Task.student_id == p.id))
@@ -252,9 +227,7 @@ def list_audit_logs(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> list[dict]:
-    logs = db.scalars(
-        select(AdminAuditLog).order_by(AdminAuditLog.created_at.desc()).limit(100)
-    ).all()
+    logs = db.scalars(select(AdminAuditLog).order_by(AdminAuditLog.created_at.desc()).limit(100)).all()
     users = {u.id: u for u in db.scalars(select(User)).all()}
     return [
         {
@@ -274,9 +247,7 @@ def list_email_logs(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ) -> list[dict]:
-    logs = db.scalars(
-        select(EmailLog).order_by(EmailLog.created_at.desc()).limit(100)
-    ).all()
+    logs = db.scalars(select(EmailLog).order_by(EmailLog.created_at.desc()).limit(100)).all()
     return [
         {
             "id": lg.id,

@@ -76,6 +76,9 @@ def roll_previous_to_upcoming(prev_d: date, adjust_weekday: bool = True) -> date
     return rolled
 
 
+REMINDER_THRESHOLDS: tuple[int, ...] = (30, 14, 7, 2)
+
+
 def build_cycle_dates_pair(
     intake: str,
     previous_date: date | None = None,
@@ -113,17 +116,13 @@ def build_cycle_dates_pair(
     elif chosen_up < ref_today:
         # Today is already past this Upcoming Cycle date (e.g. Early Action): keep in Upcoming, mark Passed
         up_status = "Passed"
-        ist_str, _, _ = compute_deadline_timing(
-            chosen_up, due_time, source_timezone, datetime.now(timezone.utc)
-        )
+        ist_str, _, _ = compute_deadline_timing(chosen_up, due_time, source_timezone, datetime.now(timezone.utc))
     else:
         up_status = "Opening" if is_opening_date else ("Official" if is_official else "Expected")
-        ist_str, _, dl = compute_deadline_timing(
-            chosen_up, due_time, source_timezone, datetime.now(timezone.utc)
-        )
+        ist_str, _, dl = compute_deadline_timing(chosen_up, due_time, source_timezone, datetime.now(timezone.utc))
         days_left = dl
         if not is_opening_date and reminders_enabled and submission_status == "Not yet":
-            rem_days = [t for t in (30, 14, 7, 3, 1) if 0 <= dl <= t]
+            rem_days = [t for t in REMINDER_THRESHOLDS if 0 <= dl <= t]
 
     return CycleDatesInfo(
         previous_label=prev_label,

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import smtplib
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from email.message import EmailMessage
 from urllib.parse import urlparse
 
@@ -70,9 +70,7 @@ def resolve_request_app_url(request: Request | None) -> str:
     return cfg.app_url.strip().rstrip("/")
 
 
-def _build_email_content(
-    email_type: str, user: User, app_url_override: str = ""
-) -> tuple[str, str, str]:
+def _build_email_content(email_type: str, user: User, app_url_override: str = "") -> tuple[str, str, str]:
     """Return (recipient_email, subject, body) — never includes passwords or tokens."""
     cfg = get_settings()
     app_url = (app_url_override or cfg.app_url).strip().rstrip("/")
@@ -105,11 +103,7 @@ def _build_email_content(
         return (
             user.email,
             "UniTracker Access Granted",
-            (
-                f"Hi {user.full_name},\n\n"
-                "Your access to UniTracker has been granted.\n"
-                f"{login_line}"
-            ),
+            (f"Hi {user.full_name},\n\nYour access to UniTracker has been granted.\n{login_line}"),
         )
     if email_type == "access_revoked":
         return (
@@ -124,12 +118,8 @@ def _build_email_content(
     raise ValueError(f"Unsupported email_type: {email_type}")
 
 
-def send_and_log_email(
-    db: Session, email_type: str, user: User, app_url_override: str = ""
-) -> EmailLog:
-    recipient, subject, body = _build_email_content(
-        email_type, user, app_url_override=app_url_override
-    )
+def send_and_log_email(db: Session, email_type: str, user: User, app_url_override: str = "") -> EmailLog:
+    recipient, subject, body = _build_email_content(email_type, user, app_url_override=app_url_override)
     now = datetime.now(timezone.utc)
     log = EmailLog(
         recipient_email=recipient or "(missing-recipient)",
@@ -189,3 +179,59 @@ def resend_email_log(db: Session, log: EmailLog) -> EmailLog:
     db.commit()
     db.refresh(log)
     return log
+
+
+def dispatch_due_reminder_emails(db: Session, ref_today: date | None = None) -> list[EmailLog]:
+    """
+    Send reminder emails ONLY for notifications whose scheduled date has arrived,
+    skipping any notification already logged as sent (never emailed twice).
+    Note: No background cron/scheduler automatically invokes this yet.
+    """
+    from sqlalchemy import select
+
+    from app.models.models import Deadline, Notification, StudentProfile
+    from app.services.calculations import IST_ZONE
+    from app.services.tracker_builder import is_notification_due
+
+    today_d = ref_today or datetime.now(IST_ZONE).date()
+    notifs = db.scalars(select(Notification)).all()
+    sent_types = set(db.scalars(select(EmailLog.email_type).where(EmailLog.status == "sent")).all())
+    created_logs: list[EmailLog] = []
+    for n in notifs:
+        dl = db.get(Deadline, n.deadline_id)
+        if not is_notification_due(n, dl, today_d):
+            continue
+        etype = f"reminder:{n.id}"
+        if etype in sent_types:
+            continue
+        student = db.get(StudentProfile, n.student_id)
+        if not student:
+            continue
+        user = db.get(User, student.owner_user_id)
+        if not user or not user.email or user.approval_status != "approved":
+            continue
+        subject = f"UniTracker Reminder: {dl.school_name if dl else 'Deadline'}"
+        body = f"Hello {user.full_name},\n\n{n.message}\n"
+        now = datetime.now(timezone.utc)
+        log = EmailLog(
+            recipient_email=user.email,
+            email_type=etype,
+            subject=subject,
+            target_user_id=user.id,
+            status="failed",
+            error_message="",
+            created_at=now,
+        )
+        try:
+            _send_smtp_raw(user.email, subject, body)
+            log.status = "sent"
+            log.sent_at = datetime.now(timezone.utc)
+            sent_types.add(etype)
+        except Exception as exc:
+            log.status = "failed"
+            log.error_message = str(exc)[:500]
+        db.add(log)
+        created_logs.append(log)
+    if created_logs:
+        db.commit()
+    return created_logs

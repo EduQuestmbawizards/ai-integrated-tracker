@@ -73,19 +73,44 @@ OFFICIAL_APPLICATION_BODIES = (
     "samarth.ac.in",
 )
 
+OFFICIAL_TEST_PROVIDERS = (
+    "uat-uk.org",
+    "esat-tmua.ac.uk",
+    "collegeboard.org",
+    "act.org",
+    "ets.org",
+    "ielts.org",
+    "pearsonpte.com",
+    "englishtest.duolingo.com",
+    "lnat.ac.uk",
+    "ucat.ac.uk",
+    "mba.com",
+    "lsac.org",
+    "cambridgeenglish.org",
+)
+
 
 def is_official_domain(url: str, official_domain: str) -> bool:
     host = (urlparse(url).hostname or "").lower().lstrip("www.")
     if not host:
         return False
-    if any(host == b or host.endswith(f".{b}") for b in OFFICIAL_APPLICATION_BODIES):
+    if any(host == b or host.endswith(f".{b}") for b in (*OFFICIAL_APPLICATION_BODIES, *OFFICIAL_TEST_PROVIDERS)):
         return True
     if not official_domain:
         return False
     dom = official_domain.lower().strip().lstrip("www.")
     if not dom:
         return False
-    return host == dom or host.endswith(f".{dom}")
+    if host == dom or host.endswith(f".{dom}"):
+        return True
+    dom_parts = dom.split(".")
+    if len(dom_parts) >= 2 and len(dom_parts[0]) >= 4:
+        inst, acad_suffix = dom_parts[0], ".".join(dom_parts[1:])
+        if host.endswith(f".{acad_suffix}") and (
+            f"-{dom}" in host or f"-{inst}." in host or host.startswith(f"{inst}-")
+        ):
+            return True
+    return False
 
 
 def _normalize_url_for_match(url: str) -> str:
@@ -142,12 +167,7 @@ def page_supports_value(page_text: str, proposed_value: str) -> bool:
     """Check if the fetched page text supports the proposed value (including human date formats)."""
     if not page_text or not proposed_value:
         return False
-    norm_page = (
-        page_text.replace("\u2011", "-")
-        .replace("\u2013", "-")
-        .replace("\u202f", " ")
-        .replace("\xa0", " ")
-    )
+    norm_page = page_text.replace("\u2011", "-").replace("\u2013", "-").replace("\u202f", " ").replace("\xa0", " ")
     text_lower = re.sub(r"\s+", " ", norm_page.lower())
     val_lower = proposed_value.replace("\u2011", "-").strip().lower()
     if val_lower in text_lower:

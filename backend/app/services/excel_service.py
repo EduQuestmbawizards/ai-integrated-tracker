@@ -92,9 +92,7 @@ def _filter_col(stmt, col_attr, college_id: str | None):
     return stmt.where(col_attr == college_id)
 
 
-def export_student_workbook(
-    student: StudentProfile, db: Session, college_id: str | None = None
-) -> bytes:
+def export_student_workbook(student: StudentProfile, db: Session, college_id: str | None = None) -> bytes:
     wb = Workbook()
     prev_lbl, up_lbl = derive_cycle_labels(student.intake)
 
@@ -104,12 +102,12 @@ def export_student_workbook(
     ws_dash.title = "Dashboard"
     ws_dash.append(["Metric", "Value"])
     ws_dash.append(["Year-One Net Price Target", student.year_one_net_price_target or ""])
-    ws_dash.append(["Milestones Total", '=COUNTA(Milestones!A2:A500)'])
+    ws_dash.append(["Milestones Total", "=COUNTA(Milestones!A2:A500)"])
     ws_dash.append(["Milestones Done", '=COUNTIF(Milestones!H2:H500,"Done")'])
-    ws_dash.append(["Tasks Total", '=COUNTA(\'Tasks (WBS)\'!A2:A500)'])
-    ws_dash.append(["Tasks Done", '=COUNTIF(\'Tasks (WBS)\'!I2:I500,"Done")'])
-    ws_dash.append(["Deadlines Total", '=COUNTA(Deadlines!A2:A500)'])
-    ws_dash.append(["Colleges Total", '=COUNTA(Colleges!A2:A500)'])
+    ws_dash.append(["Tasks Total", "=COUNTA('Tasks (WBS)'!A2:A500)"])
+    ws_dash.append(["Tasks Done", "=COUNTIF('Tasks (WBS)'!I2:I500,\"Done\")"])
+    ws_dash.append(["Deadlines Total", "=COUNTA(Deadlines!A2:A500)"])
+    ws_dash.append(["Colleges Total", "=COUNTA(Colleges!A2:A500)"])
 
     # 2. Milestones
     ws_m = wb.create_sheet("Milestones")
@@ -227,9 +225,7 @@ def export_student_workbook(
             upcoming_official_date=(
                 (d.official_date or d.due_date) if (not is_prev and not d.is_estimated) else None
             ),
-            upcoming_expected_date=(
-                (d.expected_date or d.due_date) if (not is_prev and d.is_estimated) else None
-            ),
+            upcoming_expected_date=((d.expected_date or d.due_date) if (not is_prev and d.is_estimated) else None),
             upcoming_is_verified=d.is_verified,
             due_time=d.due_time,
             source_timezone=d.source_timezone,
@@ -410,29 +406,79 @@ def export_student_workbook(
 SHEET_EXPECTED_HEADERS: dict[str, list[str]] = {
     "Dashboard": ["Metric", "Value"],
     "Milestones": [
-        "ID", "Name", "Phase", "Gate", "Target Date",
-        "Pass Criteria", "Owner", "Status", "Actual Date", "Notes",
+        "ID",
+        "Name",
+        "Phase",
+        "Gate",
+        "Target Date",
+        "Pass Criteria",
+        "Owner",
+        "Status",
+        "Actual Date",
+        "Notes",
     ],
     "Tasks (WBS)": [
-        "Number", "Task", "Sub-Tasks", "Owner", "Start", "Due",
-        "Dependencies", "Effort Hours", "Status", "% Complete", "Notes",
+        "Number",
+        "Task",
+        "Sub-Tasks",
+        "Owner",
+        "Start",
+        "Due",
+        "Dependencies",
+        "Effort Hours",
+        "Status",
+        "% Complete",
+        "Notes",
     ],
     "Deadlines": [
-        "School", "Item", "Due Date", "Due Time", "Source Time Zone",
-        "Type", "Verified", "Submission Status", "Confirmation Notes",
+        "School",
+        "Item",
+        "Due Date",
+        "Due Time",
+        "Source Time Zone",
+        "Type",
+        "Verified",
+        "Submission Status",
+        "Confirmation Notes",
     ],
     "Colleges": [
-        "College", "Short Name", "Country", "Official Domain", "Program",
-        "Category", "Round", "Deadline", "Application", "Decision",
-        "Cost", "Merit", "Need Grant", "Notes",
+        "College",
+        "Short Name",
+        "Country",
+        "Official Domain",
+        "Program",
+        "Category",
+        "Round",
+        "Deadline",
+        "Application",
+        "Decision",
+        "Cost",
+        "Merit",
+        "Need Grant",
+        "Notes",
     ],
     "A-Level Grades": [
-        "Subject", "Board", "Level", "Earlier Result", "Predicted", "Mock", "Final", "Notes",
+        "Subject",
+        "Board",
+        "Level",
+        "Earlier Result",
+        "Predicted",
+        "Mock",
+        "Final",
+        "Notes",
     ],
     "Weekly Review": [
-        "Week", "Week Start Date", "Deadlines Checked", "Portfolio vs Gate",
-        "Essays", "School Report / Recs", "Aid / Documents", "Portals",
-        "Studies & Wellbeing", "Decision", "Next Action Owner",
+        "Week",
+        "Week Start Date",
+        "Deadlines Checked",
+        "Portfolio vs Gate",
+        "Essays",
+        "School Report / Recs",
+        "Aid / Documents",
+        "Portals",
+        "Studies & Wellbeing",
+        "Decision",
+        "Next Action Owner",
     ],
 }
 
@@ -491,11 +537,7 @@ def _sheet_rows(wb: Workbook, name: str) -> list[dict[str, Any]]:
     header_row_idx = 0
     best_hits = -1
     for i, r in enumerate(rows[:10]):
-        hits = sum(
-            1
-            for cell in r
-            if cell is not None and str(cell).strip().lower() in expected_lower
-        )
+        hits = sum(1 for cell in r if cell is not None and str(cell).strip().lower() in expected_lower)
         if hits > best_hits:
             best_hits = hits
             header_row_idx = i
@@ -512,10 +554,7 @@ def _sheet_rows(wb: Workbook, name: str) -> list[dict[str, Any]]:
     for offset, r in enumerate(rows[header_row_idx + 1 :], start=header_row_idx + 2):
         if _is_example_or_blank_row(r, mapped_headers):
             continue
-        item = {
-            hdr: (r[i] if i < len(r) else None)
-            for i, hdr in mapped_headers.items()
-        }
+        item = {hdr: (r[i] if i < len(r) else None) for i, hdr in mapped_headers.items()}
         item["_row"] = offset
         out.append(item)
     return out
@@ -551,25 +590,17 @@ def parse_and_validate_workbook(
 
     # Existing keys for duplicate detection
     existing_m = {
-        m.code.lower()
-        for m in db.scalars(select(Milestone).where(Milestone.student_id == student.id)).all()
+        m.code.lower() for m in db.scalars(select(Milestone).where(Milestone.student_id == student.id)).all()
     }
-    existing_t = {
-        t.number.lower()
-        for t in db.scalars(select(Task).where(Task.student_id == student.id)).all()
-    }
+    existing_t = {t.number.lower() for t in db.scalars(select(Task).where(Task.student_id == student.id)).all()}
     existing_c = {
-        c.canonical_name.lower()
-        for c in db.scalars(select(College).where(College.student_id == student.id)).all()
+        c.canonical_name.lower() for c in db.scalars(select(College).where(College.student_id == student.id)).all()
     }
     existing_d = {
         (d.school_name.lower(), d.item.lower(), str(d.due_date))
         for d in db.scalars(select(Deadline).where(Deadline.student_id == student.id)).all()
     }
-    existing_g = {
-        g.subject.lower()
-        for g in db.scalars(select(Grade).where(Grade.student_id == student.id)).all()
-    }
+    existing_g = {g.subject.lower() for g in db.scalars(select(Grade).where(Grade.student_id == student.id)).all()}
     existing_w = {
         w.week_label.lower()
         for w in db.scalars(select(WeeklyReview).where(WeeklyReview.student_id == student.id)).all()

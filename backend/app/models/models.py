@@ -80,24 +80,12 @@ class StudentProfile(Base):
     )
 
     owner_user: Mapped[User] = relationship(back_populates="owned_students")
-    access_list: Mapped[list[StudentAccess]] = relationship(
-        back_populates="student", cascade="all, delete-orphan"
-    )
-    milestones: Mapped[list[Milestone]] = relationship(
-        back_populates="student", cascade="all, delete-orphan"
-    )
-    tasks: Mapped[list[Task]] = relationship(
-        back_populates="student", cascade="all, delete-orphan"
-    )
-    colleges: Mapped[list[College]] = relationship(
-        back_populates="student", cascade="all, delete-orphan"
-    )
-    deadlines: Mapped[list[Deadline]] = relationship(
-        back_populates="student", cascade="all, delete-orphan"
-    )
-    grades: Mapped[list[Grade]] = relationship(
-        back_populates="student", cascade="all, delete-orphan"
-    )
+    access_list: Mapped[list[StudentAccess]] = relationship(back_populates="student", cascade="all, delete-orphan")
+    milestones: Mapped[list[Milestone]] = relationship(back_populates="student", cascade="all, delete-orphan")
+    tasks: Mapped[list[Task]] = relationship(back_populates="student", cascade="all, delete-orphan")
+    colleges: Mapped[list[College]] = relationship(back_populates="student", cascade="all, delete-orphan")
+    deadlines: Mapped[list[Deadline]] = relationship(back_populates="student", cascade="all, delete-orphan")
+    grades: Mapped[list[Grade]] = relationship(back_populates="student", cascade="all, delete-orphan")
     weekly_reviews: Mapped[list[WeeklyReview]] = relationship(
         back_populates="student", cascade="all, delete-orphan"
     )
@@ -105,9 +93,7 @@ class StudentProfile(Base):
 
 class StudentAccess(Base):
     __tablename__ = "student_access"
-    __table_args__ = (
-        UniqueConstraint("student_id", "invited_email", name="uq_student_access_email"),
-    )
+    __table_args__ = (UniqueConstraint("student_id", "invited_email", name="uq_student_access_email"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     student_id: Mapped[str] = mapped_column(
@@ -241,9 +227,7 @@ class Deadline(Base):
     due_date: Mapped[date] = mapped_column(Date, nullable=False)
     official_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     expected_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    source_tag: Mapped[str] = mapped_column(
-        String(64), nullable=False, default="Official"
-    )
+    source_tag: Mapped[str] = mapped_column(String(64), nullable=False, default="Official")
     # Optional time (HH:MM) and optional IANA timezone (e.g. America/Los_Angeles)
     due_time: Mapped[str | None] = mapped_column(String(16), nullable=True)
     source_timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -331,9 +315,7 @@ class AIResearchRun(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
-    facts: Mapped[list[AIResearchFact]] = relationship(
-        back_populates="run", cascade="all, delete-orphan"
-    )
+    facts: Mapped[list[AIResearchFact]] = relationship(back_populates="run", cascade="all, delete-orphan")
 
 
 class AIResearchFact(Base):

@@ -16,6 +16,7 @@ import type {
   InviteCreateResponse,
   MemberItem,
   Milestone,
+  ProgramCheckResponse,
   RegisterRole,
   ReminderItem,
   ResolveUniversityResponse,
@@ -322,6 +323,23 @@ export const aiApi = {
       body: JSON.stringify({ approved_fact_ids, rejected_fact_ids }),
     }),
 
+  checkProgram: (
+    studentId: string,
+    payload: {
+      canonical_name: string;
+      short_name: string;
+      country: string;
+      official_domain: string;
+      course: string;
+      degree_level: string;
+      intake: string;
+    }
+  ) =>
+    apiFetch<ProgramCheckResponse>(`/api/students/${studentId}/ai/check-program`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   searchSection: (
     studentId: string,
     payload: {
@@ -374,8 +392,14 @@ export const aiApi = {
       official_domain: string;
       program: string;
       cost_year_one: number | null;
+      cost_currency?: string;
       deadlines: Record<string, unknown>[];
       tasks: Record<string, unknown>[];
+      requirements_items?: Record<string, unknown>[];
+      how_to_apply_items?: Record<string, unknown>[];
+      scholarships_items?: Record<string, unknown>[];
+      financial_aid_items?: Record<string, unknown>[];
+      section_statuses?: Record<string, string>;
       internal_lead_days?: number;
       confirm_estimated?: boolean;
       generate_full_milestones?: boolean;

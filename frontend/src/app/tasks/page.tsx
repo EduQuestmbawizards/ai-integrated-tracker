@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { CycleDates } from "@/components/CycleDates";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ApiError, trackerApi } from "@/lib/api";
 import { groupItemsByCollege } from "@/lib/groupByCollege";
@@ -48,7 +47,7 @@ export default function TasksPage() {
   }, [user]);
 
   const load = useCallback(async () => {
-    if (!activeStudent) return;
+    if (loading || !activeStudent) return;
     setBusy(true);
     setError(null);
     try {
@@ -58,7 +57,7 @@ export default function TasksPage() {
     } finally {
       setBusy(false);
     }
-  }, [activeStudent, activeCollegeId]);
+  }, [loading, activeStudent, activeCollegeId]);
 
   useEffect(() => {
     load();
@@ -234,9 +233,7 @@ export default function TasksPage() {
                     <th className="p-3 font-bold">#</th>
                     <th className="p-3 font-bold">Task</th>
                     <th className="p-3 font-bold">Owner</th>
-                    <th className="p-3 font-bold">Target / Due</th>
-                    <th className="p-3 font-bold">Cycle Reference</th>
-                    <th className="p-3 font-bold">Days Left</th>
+                    <th className="p-3 font-bold">Apply By / Official</th>
                     <th className="p-3 font-bold">Deps</th>
                     <th className="p-3 font-bold">Hours</th>
                     <th className="p-3 font-bold">%</th>
@@ -251,7 +248,14 @@ export default function TasksPage() {
                       <td className="p-3 font-semibold">{t.title}</td>
                       <td className="p-3 font-bold">{t.owner_code}</td>
                       <td className="p-3 whitespace-nowrap">
-                        <div className="text-[11px] font-bold">{t.target_label || "Internal target"}</div>
+                        <div className="text-[11px] font-bold flex items-center gap-1.5">
+                          <span>{t.target_label || "Apply by"}</span>
+                          {t.days_left !== null && (
+                            <span className="border border-[#000000] px-1 bg-[#C9A227]">
+                              {t.days_left}d left
+                            </span>
+                          )}
+                        </div>
                         <input
                           type="date"
                           aria-label={`Due date for ${t.title}`}
@@ -259,16 +263,32 @@ export default function TasksPage() {
                           onChange={(e) =>
                             handleUpdate(t.id, { due_date: e.target.value || null })
                           }
-                          className="border border-[#000000] px-1 py-0.5 text-xs"
+                          className="border border-[#000000] px-1 py-0.5 text-xs mt-0.5"
                         />
                         {t.official_deadline && (
                           <div className="text-[11px] mt-0.5">Official: {t.official_deadline}</div>
                         )}
+                        {t.cycle_dates && (t.cycle_dates.previous_date || t.cycle_dates.source_url) && (
+                          <details className="text-[11px] mt-1">
+                            <summary className="cursor-pointer underline font-semibold">Details</summary>
+                            <div className="mt-1 space-y-0.5">
+                              {t.cycle_dates.previous_date && (
+                                <div>Prev cycle: {t.cycle_dates.previous_date}</div>
+                              )}
+                              {t.cycle_dates.source_url && (
+                                <a
+                                  href={t.cycle_dates.source_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="underline break-all"
+                                >
+                                  Source
+                                </a>
+                              )}
+                            </div>
+                          </details>
+                        )}
                       </td>
-                      <td className="p-3 min-w-[260px]">
-                        <CycleDates cycleDates={t.cycle_dates} intake={activeStudent?.intake} compact />
-                      </td>
-                      <td className="p-3 font-bold">{t.days_left !== null ? t.days_left : "—"}</td>
                       <td className="p-3">{t.dependencies || "—"}</td>
                       <td className="p-3">{t.effort_hours ?? "—"}</td>
                       <td className="p-3">

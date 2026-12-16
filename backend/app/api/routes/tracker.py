@@ -91,9 +91,7 @@ def _apply_college_filter(stmt, col_attr, cid: str | None):
     return stmt.where(col_attr == cid)
 
 
-def _college_cycle_dates_map(
-    student: StudentProfile, db: Session
-) -> dict[str | None, CycleDatesInfo]:
+def _college_cycle_dates_map(student: StudentProfile, db: Session) -> dict[str | None, CycleDatesInfo]:
     deadlines = db.scalars(
         select(Deadline).where(Deadline.student_id == student.id).order_by(Deadline.due_date)
     ).all()
@@ -196,9 +194,7 @@ def _serialize_deadline(
 ) -> DeadlineResponse:
     r = DeadlineResponse.model_validate(d)
     is_prev = d.cycle == "previous" or d.cycle_group == "passed"
-    ist_str, is_overdue, days_left = compute_deadline_timing(
-        d.due_date, d.due_time, d.source_timezone
-    )
+    ist_str, is_overdue, days_left = compute_deadline_timing(d.due_date, d.due_time, d.source_timezone)
     r.ist_datetime = ist_str
     if is_prev:
         # Never show previous-cycle dates as Overdue or compute negative days left
@@ -209,7 +205,7 @@ def _serialize_deadline(
         r.is_overdue = is_overdue
         r.days_left = days_left
         if d.reminders_enabled and d.submission_status == "Not yet":
-            r.active_reminder_days = [t for t in (30, 14, 7, 3, 1) if 0 <= days_left <= t]
+            r.active_reminder_days = [t for t in (30, 14, 7, 2) if 0 <= days_left <= t]
         else:
             r.active_reminder_days = []
     if student is not None:
@@ -219,9 +215,7 @@ def _serialize_deadline(
             upcoming_official_date=(
                 (d.official_date or d.due_date) if (not is_prev and not d.is_estimated) else None
             ),
-            upcoming_expected_date=(
-                (d.expected_date or d.due_date) if (not is_prev and d.is_estimated) else None
-            ),
+            upcoming_expected_date=((d.expected_date or d.due_date) if (not is_prev and d.is_estimated) else None),
             upcoming_is_verified=d.is_verified,
             upcoming_reason=d.estimate_basis,
             due_time=d.due_time,
@@ -234,19 +228,58 @@ def _serialize_deadline(
     return r
 
 
+_COUNTRY_DEFAULT_CURRENCY = {
+    "china": "CNY",
+    "uk": "GBP",
+    "united kingdom": "GBP",
+    "india": "INR",
+    "germany": "EUR",
+    "france": "EUR",
+    "netherlands": "EUR",
+    "italy": "EUR",
+    "spain": "EUR",
+    "ireland": "EUR",
+    "australia": "AUD",
+    "canada": "CAD",
+    "singapore": "SGD",
+    "japan": "JPY",
+    "usa": "USD",
+    "united states": "USD",
+}
+_FX_TO_INR = {
+    "INR": 1.0,
+    "USD": 85.0,
+    "GBP": 108.0,
+    "CNY": 11.7,
+    "RMB": 11.7,
+    "EUR": 90.0,
+    "AUD": 54.0,
+    "CAD": 60.0,
+    "SGD": 63.0,
+    "JPY": 0.56,
+}
+
+
+def _infer_college_currency(c: College) -> str:
+    m = re.search(r"\[CURRENCY:([A-Z]{3})\]", c.notes or "")
+    if m:
+        return "CNY" if m.group(1) == "RMB" else m.group(1)
+    return _COUNTRY_DEFAULT_CURRENCY.get((c.country or "").strip().lower(), "USD")
+
+
 def _serialize_college(
     c: College,
     student: StudentProfile,
     cd_map: dict[str | None, CycleDatesInfo] | None = None,
 ) -> CollegeResponse:
     r = CollegeResponse.model_validate(c)
+    cur = _infer_college_currency(c)
+    r.cost_currency = cur
+    if c.cost is not None and cur in _FX_TO_INR:
+        r.cost_inr = round(c.cost * _FX_TO_INR[cur], 2)
     net_price = compute_net_price(c.cost, c.merit, c.need_grant)
     r.net_price = net_price
-    r.net_price_display = (
-        f"{student.budget_currency} {net_price:,.2f}"
-        if net_price is not None
-        else "Awaiting offer"
-    )
+    r.net_price_display = f"{cur} {net_price:,.2f}" if net_price is not None else "Awaiting offer"
     r.within_target = compute_within_target(net_price, student.year_one_net_price_target)
     r.show_fafsa = is_fafsa_applicable(c.requires_fafsa, student.citizenship)
     r.show_css = is_css_applicable(c.requires_css, student.aid_needed)
@@ -283,14 +316,10 @@ def get_dashboard(
         )
     ).all()
     tasks = db.scalars(
-        _apply_college_filter(
-            select(Task).where(Task.student_id == student.id), Task.college_id, cid
-        )
+        _apply_college_filter(select(Task).where(Task.student_id == student.id), Task.college_id, cid)
     ).all()
     deadlines = db.scalars(
-        _apply_college_filter(
-            select(Deadline).where(Deadline.student_id == student.id), Deadline.college_id, cid
-        )
+        _apply_college_filter(select(Deadline).where(Deadline.student_id == student.id), Deadline.college_id, cid)
     ).all()
     colleges_stmt = select(College).where(College.student_id == student.id)
     if cid == "general":
@@ -305,34 +334,24 @@ def get_dashboard(
     m_in_prog = sum(1 for m in m_active if m.status == "In progress")
     m_not_started = sum(1 for m in m_active if m.status == "Not started")
     m_blocked = sum(1 for m in m_active if m.status == "Blocked")
-    m_overdue = sum(
-        1 for m in m_active if m.status != "Done" and m.target_date and m.target_date < today
-    )
+    m_overdue = sum(1 for m in m_active if m.status != "Done" and m.target_date and m.target_date < today)
     m_due_14 = sum(
-        1
-        for m in m_active
-        if m.status != "Done" and m.target_date and 0 <= (m.target_date - today).days <= 14
+        1 for m in m_active if m.status != "Done" and m.target_date and 0 <= (m.target_date - today).days <= 14
     )
 
     # Tasks stats (exclude Dropped, Closed for this cycle, and archived previous-cycle tasks)
     t_active = [
         t
         for t in tasks
-        if not t.is_archived
-        and t.cycle != "previous"
-        and t.status not in ("Dropped", "Closed for this cycle")
+        if not t.is_archived and t.cycle != "previous" and t.status not in ("Dropped", "Closed for this cycle")
     ]
     t_done = sum(1 for t in t_active if t.status == "Done")
     t_in_prog = sum(1 for t in t_active if t.status == "In progress")
     t_not_started = sum(1 for t in t_active if t.status == "Not started")
     t_blocked = sum(1 for t in t_active if t.status == "Blocked")
-    t_overdue = sum(
-        1 for t in t_active if t.status != "Done" and t.due_date and t.due_date < today
-    )
+    t_overdue = sum(1 for t in t_active if t.status != "Done" and t.due_date and t.due_date < today)
     t_due_14 = sum(
-        1
-        for t in t_active
-        if t.status != "Done" and t.due_date and 0 <= (t.due_date - today).days <= 14
+        1 for t in t_active if t.status != "Done" and t.due_date and 0 <= (t.due_date - today).days <= 14
     )
 
     # Deadlines stats (exclude N/A and previous-cycle records from Overdue)
@@ -357,9 +376,7 @@ def get_dashboard(
 
     # Colleges stats (exclude N/A / Dropped)
     c_active = [c for c in colleges if c.application_status not in ("Dropped", "N/A")]
-    c_done = sum(
-        1 for c in c_active if c.application_status in ("Submitted", "Confirmed", "Done")
-    )
+    c_done = sum(1 for c in c_active if c.application_status in ("Submitted", "Confirmed", "Done"))
     c_in_prog = sum(1 for c in c_active if c.application_status == "In progress")
     c_not_started = sum(1 for c in c_active if c.application_status == "Not started")
     c_blocked = sum(1 for c in c_active if c.application_status == "Blocked")
@@ -476,9 +493,7 @@ def list_milestones(
 def create_milestone(
     payload: MilestoneCreate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_TRACKER)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_TRACKER)),
 ) -> MilestoneResponse:
     student, _, _ = ctx
     m = Milestone(student_id=student.id, **payload.model_dump())
@@ -493,9 +508,7 @@ def update_milestone(
     milestone_id: str,
     payload: MilestoneUpdate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_TRACKER)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_TRACKER)),
 ) -> MilestoneResponse:
     student, _, _ = ctx
     m = db.get(Milestone, milestone_id)
@@ -512,9 +525,7 @@ def update_milestone(
 def delete_milestone(
     milestone_id: str,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_TRACKER)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_TRACKER)),
 ) -> None:
     student, _, _ = ctx
     m = db.get(Milestone, milestone_id)
@@ -535,9 +546,7 @@ def list_tasks(
     cid = _validate_college_id(student.id, college_id, db)
     cd_map = _college_cycle_dates_map(student, db)
     rows = db.scalars(
-        _apply_college_filter(
-            select(Task).where(Task.student_id == student.id), Task.college_id, cid
-        )
+        _apply_college_filter(select(Task).where(Task.student_id == student.id), Task.college_id, cid)
     ).all()
     rows_sorted = sorted(
         rows,
@@ -550,9 +559,7 @@ def list_tasks(
 def create_task(
     payload: TaskCreate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> TaskResponse:
     student, _, _ = ctx
     t = Task(student_id=student.id, **payload.model_dump())
@@ -567,9 +574,7 @@ def update_task(
     task_id: str,
     payload: TaskUpdate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> TaskResponse:
     student, _, _ = ctx
     t = db.get(Task, task_id)
@@ -589,9 +594,7 @@ def update_task(
 def delete_task(
     task_id: str,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> None:
     student, _, _ = ctx
     t = db.get(Task, task_id)
@@ -622,9 +625,7 @@ def list_deadlines(
 def create_deadline(
     payload: DeadlineCreate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> DeadlineResponse:
     student, _, _ = ctx
     d = Deadline(student_id=student.id, **payload.model_dump())
@@ -639,16 +640,23 @@ def update_deadline(
     deadline_id: str,
     payload: DeadlineUpdate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> DeadlineResponse:
     student, _, _ = ctx
     d = db.get(Deadline, deadline_id)
     if not d or d.student_id != student.id:
         raise HTTPException(status_code=404, detail="Deadline not found")
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    data_patch = payload.model_dump(exclude_unset=True)
+    for k, v in data_patch.items():
         setattr(d, k, v)
+    if "due_date" in data_patch and "User edited" not in (d.confirmation_notes or ""):
+        d.confirmation_notes = (
+            f"{d.confirmation_notes} | User edited".strip(" |") if d.confirmation_notes else "User edited"
+        )
+    db.flush()
+    from app.services.tracker_builder import sync_deadline_reminders
+
+    sync_deadline_reminders(db, student.id, d)
     db.commit()
     db.refresh(d)
     return _serialize_deadline(d)
@@ -658,9 +666,7 @@ def update_deadline(
 def delete_deadline(
     deadline_id: str,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> None:
     student, _, _ = ctx
     d = db.get(Deadline, deadline_id)
@@ -693,9 +699,7 @@ def list_colleges(
 def create_college(
     payload: CollegeCreate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_TRACKER)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_TRACKER)),
 ) -> CollegeResponse:
     student, _, _ = ctx
     c = College(student_id=student.id, **payload.model_dump())
@@ -710,9 +714,7 @@ def update_college(
     college_id: str,
     payload: CollegeUpdate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_TRACKER)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_TRACKER)),
 ) -> CollegeResponse:
     student, _, _ = ctx
     c = db.get(College, college_id)
@@ -729,9 +731,7 @@ def update_college(
 def delete_college(
     college_id: str,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_TRACKER)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_TRACKER)),
 ) -> None:
     student, _, _ = ctx
     c = db.get(College, college_id)
@@ -760,9 +760,7 @@ def list_grades(
 def create_grade(
     payload: GradeCreate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_TRACKER)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_TRACKER)),
 ) -> GradeResponse:
     student, _, _ = ctx
     g = Grade(student_id=student.id, **payload.model_dump())
@@ -777,9 +775,7 @@ def update_grade(
     grade_id: str,
     payload: GradeUpdate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_TRACKER)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_TRACKER)),
 ) -> GradeResponse:
     student, _, _ = ctx
     g = db.get(Grade, grade_id)
@@ -796,9 +792,7 @@ def update_grade(
 def delete_grade(
     grade_id: str,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_TRACKER)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_TRACKER)),
 ) -> None:
     student, _, _ = ctx
     g = db.get(Grade, grade_id)
@@ -833,15 +827,11 @@ def list_weekly_reviews(
     return out
 
 
-@router.post(
-    "/weekly-reviews", response_model=WeeklyReviewResponse, status_code=status.HTTP_201_CREATED
-)
+@router.post("/weekly-reviews", response_model=WeeklyReviewResponse, status_code=status.HTTP_201_CREATED)
 def create_weekly_review(
     payload: WeeklyReviewCreate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> WeeklyReviewResponse:
     student, _, _ = ctx
     w = WeeklyReview(student_id=student.id, **payload.model_dump())
@@ -856,9 +846,7 @@ def update_weekly_review(
     review_id: str,
     payload: WeeklyReviewUpdate,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> WeeklyReviewResponse:
     student, _, _ = ctx
     w = db.get(WeeklyReview, review_id)
@@ -875,9 +863,7 @@ def update_weekly_review(
 def delete_weekly_review(
     review_id: str,
     db: Session = Depends(get_db),
-    ctx: tuple[StudentProfile, User, str] = Depends(
-        require_student_permission(Permission.EDIT_COLLAB)
-    ),
+    ctx: tuple[StudentProfile, User, str] = Depends(require_student_permission(Permission.EDIT_COLLAB)),
 ) -> None:
     student, _, _ = ctx
     w = db.get(WeeklyReview, review_id)

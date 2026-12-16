@@ -37,14 +37,9 @@ def _ensure_schema_columns() -> None:
     with engine.begin() as conn:
         for table, col, col_def in alters:
             if is_pg:
-                conn.execute(
-                    text(f"ALTER TABLE {schema_prefix}{table} ADD COLUMN IF NOT EXISTS {col} {col_def}")
-                )
+                conn.execute(text(f"ALTER TABLE {schema_prefix}{table} ADD COLUMN IF NOT EXISTS {col} {col_def}"))
             else:
-                cols = {
-                    row[1]
-                    for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
-                }
+                cols = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
                 if col not in cols:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}"))
 

@@ -201,6 +201,8 @@ export interface CollegeItem {
   portal_last_checked: string | null;
   decision: string;
   cost: number | null;
+  cost_currency?: string;
+  cost_inr?: number | null;
   merit: number | null;
   need_grant: number | null;
   credit_policy: string;
@@ -362,6 +364,28 @@ export type SearchSectionName =
   | "financial_aid"
   | "how_to_apply";
 
+export type SectionStatus = "DONE" | "PARTIAL" | "NOT_PUBLISHED" | "ERROR";
+export type ProgramCheckStatus = "offered" | "not_offered" | "could_not_verify";
+export type DateFactType =
+  | "application_deadline"
+  | "test_registration"
+  | "test_date"
+  | "scholarship_deadline"
+  | "aid_deadline"
+  | "term_start";
+
+export interface ProgramCheckResponse {
+  status: ProgramCheckStatus;
+  canonical_program: string;
+  closest_programs: string[];
+  source_url: string;
+  evidence: string;
+  reason: string;
+  provider?: string;
+  model?: string;
+  tokens_used?: number | null;
+}
+
 export interface SearchReportItem {
   label: string;
   value: string;
@@ -372,11 +396,26 @@ export interface SearchReportItem {
   academic_year: string;
   last_checked_at: string;
   verification_status: "Verified" | "Not verified";
+  evidence?: string;
   cycle?: "previous" | "target";
   confidence?: number | null;
+  date_type?: DateFactType | null;
   due_date: string | null;
   official_date: string | null;
   expected_date: string | null;
+  sitting_start?: string | null;
+  sitting_end?: string | null;
+  registration_deadline?: string | null;
+  registration_time?: string | null;
+  registration_timezone?: string | null;
+  registration_source_url?: string | null;
+  registration_verified?: boolean | null;
+  registration_lookup_error?: string | null;
+  results_date?: string | null;
+  scores_auto_sent?: boolean | null;
+  scores_required_before_submission?: boolean | null;
+  region_scope?: string;
+  region_applicable?: boolean | null;
   source_tag: string;
   due_time: string | null;
   source_timezone: string | null;
@@ -397,6 +436,8 @@ export interface SearchSectionResponse {
   provider: string;
   model: string;
   cached: boolean;
+  section_status?: SectionStatus;
+  error_reason?: string;
   items: SearchReportItem[];
   summary_note: string;
 }
@@ -408,7 +449,7 @@ export interface SearchAllResponse {
 }
 
 export interface AddToTrackerPreviewItem {
-  kind: "college" | "milestone" | "deadline" | "task";
+  kind: "college" | "milestone" | "deadline" | "task" | "reminder";
   title: string;
   detail: string;
   is_duplicate: boolean;
@@ -422,7 +463,9 @@ export interface AddToTrackerResponse {
   created_milestones: number;
   created_deadlines: number;
   created_tasks: number;
+  created_reminders: number;
   skipped_duplicates: number;
+  needs_recheck_count: number;
 }
 
 export interface AICallLogItem {

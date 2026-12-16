@@ -14,9 +14,15 @@ def _build_engine(database_url: str) -> Engine:
     elif database_url.startswith("postgresql+psycopg"):
         # Disable server-side prepared statements for Supabase/PgBouncer transaction pooler (port 6543)
         connect_args = {"prepare_threshold": None}
-    engine = create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)
+    engine = create_engine(
+        database_url,
+        connect_args=connect_args,
+        pool_pre_ping=True,
+        pool_recycle=240,
+    )
 
     if database_url.startswith("sqlite"):
+
         @event.listens_for(engine, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record):
             cursor = dbapi_connection.cursor()
