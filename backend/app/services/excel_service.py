@@ -20,9 +20,17 @@ from app.models.models import (
 from app.services.calculations import GRADE_SCALE
 from app.services.cycle_dates import build_cycle_dates_pair, derive_cycle_labels
 
-VALID_STATUSES = {"Not started", "In progress", "Blocked", "Done", "Dropped"}
+VALID_STATUSES = {
+    "Not started",
+    "In progress",
+    "Blocked",
+    "Done",
+    "Dropped",
+    "N/A",
+    "Closed for this cycle",
+}
 VALID_CATEGORIES = {"Reach", "Target-Reach", "Target", "Likely"}
-VALID_DEADLINE_TYPES = {"Official", "Internal target"}
+VALID_DEADLINE_TYPES = {"Official", "Internal target", "Event", "Opening"}
 VALID_SUBMISSION_STATUSES = {"Not yet", "Submitted", "Confirmed", "N/A"}
 VALID_GRADES = set(GRADE_SCALE.keys()) | {""}
 
@@ -590,9 +598,13 @@ def parse_and_validate_workbook(
 
     # Existing keys for duplicate detection
     existing_m = {
-        m.code.lower() for m in db.scalars(select(Milestone).where(Milestone.student_id == student.id)).all()
+        (m.code.lower(), m.name.lower())
+        for m in db.scalars(select(Milestone).where(Milestone.student_id == student.id)).all()
     }
-    existing_t = {t.number.lower() for t in db.scalars(select(Task).where(Task.student_id == student.id)).all()}
+    existing_t = {
+        (t.number.lower(), t.title.lower())
+        for t in db.scalars(select(Task).where(Task.student_id == student.id)).all()
+    }
     existing_c = {
         c.canonical_name.lower() for c in db.scalars(select(College).where(College.student_id == student.id)).all()
     }
@@ -607,7 +619,7 @@ def parse_and_validate_workbook(
     }
 
     # Milestones
-    seen_m: set[str] = set()
+    seen_m: set[tuple[str, str]] = set()
     for row in _sheet_rows(wb, "Milestones"):
         rnum = row["_row"]
         code = unsanitize_imported_text(row.get("ID"))
@@ -626,10 +638,11 @@ def parse_and_validate_workbook(
             errors.append(f"Milestones row {rnum}: {exc}")
             continue
 
-        is_dup = code.lower() in existing_m or code.lower() in seen_m
+        m_key = (code.lower(), name.lower())
+        is_dup = m_key in existing_m or m_key in seen_m
         if is_dup:
-            duplicates.append(f"Milestones row {rnum}: duplicate ID '{code}'")
-        seen_m.add(code.lower())
+            duplicates.append(f"Milestones row {rnum}: duplicate '{code} - {name}'")
+        seen_m.add(m_key)
         parsed["milestones"].append(
             {
                 "code": code,
@@ -647,7 +660,7 @@ def parse_and_validate_workbook(
         )
 
     # Tasks
-    seen_t: set[str] = set()
+    seen_t: set[tuple[str, str]] = set()
     for row in _sheet_rows(wb, "Tasks (WBS)"):
         rnum = row["_row"]
         num = unsanitize_imported_text(row.get("Number"))
@@ -667,10 +680,11 @@ def parse_and_validate_workbook(
         except ValueError as exc:
             errors.append(f"Tasks (WBS) row {rnum}: {exc}")
             continue
-        is_dup = num.lower() in existing_t or num.lower() in seen_t
+        t_key = (num.lower(), title.lower())
+        is_dup = t_key in existing_t or t_key in seen_t
         if is_dup:
-            duplicates.append(f"Tasks (WBS) row {rnum}: duplicate Number '{num}'")
-        seen_t.add(num.lower())
+            duplicates.append(f"Tasks (WBS) row {rnum}: duplicate '{num} - {title}'")
+        seen_t.add(t_key)
         sub_raw = unsanitize_imported_text(row.get("Sub-Tasks"))
         parsed["tasks"].append(
             {
@@ -904,6 +918,7 @@ def commit_excel_import(
                         select(Milestone).where(
                             Milestone.student_id == student.id,
                             Milestone.code == item["code"],
+                            Milestone.name == item["name"],
                         )
                     )
                     if existing:
@@ -924,6 +939,7 @@ def commit_excel_import(
                         select(Task).where(
                             Task.student_id == student.id,
                             Task.number == item["number"],
+                            Task.title == item["title"],
                         )
                     )
                     if existing_t:

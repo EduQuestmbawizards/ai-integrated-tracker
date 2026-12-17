@@ -7,10 +7,10 @@ from pydantic import BaseModel, Field
 
 from app.services.cycle_dates import CycleDatesInfo
 
-StatusType = Literal["Not started", "In progress", "Blocked", "Done", "Dropped", "Closed for this cycle"]
+StatusType = Literal["Not started", "In progress", "Blocked", "Done", "Dropped", "N/A", "Closed for this cycle"]
 CycleGroupType = Literal["passed", "current", "next_cycle"]
 CategoryType = Literal["Reach", "Target-Reach", "Target", "Likely"]
-DeadlineType = Literal["Official", "Internal target"]
+DeadlineType = Literal["Official", "Internal target", "Event", "Opening"]
 SubmissionStatusType = Literal["Not yet", "Submitted", "Confirmed", "N/A"]
 GradeValue = Literal["", "A*", "A", "B", "C", "D", "E", "U"]
 

@@ -138,3 +138,85 @@ def test_excel_round_trip_formulas_duplicates_and_reminders(
     assert len(client.get(f"/api/students/{sid2}/colleges", headers=h).json()) == 1
     assert len(client.get(f"/api/students/{sid2}/grades", headers=h).json()) == 1
     assert len(client.get(f"/api/students/{sid2}/weekly-reviews", headers=h).json()) == 1
+
+
+def test_excel_multi_college_event_na_closed_roundtrip(
+    client: TestClient, db_session: Session, monkeypatch, tmp_path
+):
+    monkeypatch.setattr("app.services.storage_service.LOCAL_UPLOAD_ROOT", tmp_path)
+    auth = register_and_login(
+        client, db_session, "excel2@example.com", "Password123!", "Multi College Excel"
+    )
+    h = {"X-CSRF-Token": auth["csrf_token"]}
+    sid1 = client.post("/api/students", json={"full_name": "Student A"}, headers=h).json()["id"]
+    sid2 = client.post("/api/students", json={"full_name": "Student B"}, headers=h).json()["id"]
+
+    # Two colleges both using M1 / 1.1, plus N/A milestone, Closed for this cycle task, Event & Opening deadlines
+    assert (
+        client.post(
+            f"/api/students/{sid1}/milestones",
+            json={"code": "M1", "name": "Imperial: Research", "status": "N/A"},
+            headers=h,
+        ).status_code
+        == 201
+    )
+    client.post(
+        f"/api/students/{sid1}/milestones",
+        json={"code": "M1", "name": "Tsinghua: Research", "status": "Not started"},
+        headers=h,
+    )
+    client.post(
+        f"/api/students/{sid1}/tasks",
+        json={"number": "1.1", "title": "Imperial: Task 1", "status": "Closed for this cycle"},
+        headers=h,
+    )
+    client.post(
+        f"/api/students/{sid1}/tasks",
+        json={"number": "1.1", "title": "Tsinghua: Task 1", "status": "Not started"},
+        headers=h,
+    )
+    client.post(
+        f"/api/students/{sid1}/deadlines",
+        json={
+            "school_name": "Imperial",
+            "item": "TMUA Sitting 2",
+            "due_date": "2027-01-04",
+            "deadline_type": "Event",
+        },
+        headers=h,
+    )
+    client.post(
+        f"/api/students/{sid1}/deadlines",
+        json={
+            "school_name": "Tsinghua",
+            "item": "Application Opening",
+            "due_date": "2026-11-21",
+            "deadline_type": "Opening",
+        },
+        headers=h,
+    )
+
+    exp = client.get(f"/api/students/{sid1}/excel/export", headers=h)
+    assert exp.status_code == 200
+    xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    prev = client.post(
+        f"/api/students/{sid2}/excel/preview",
+        files={"file": ("multi.xlsx", exp.content, xlsx_mime)},
+        headers=h,
+    )
+    assert prev.status_code == 200
+    assert prev.json()["errors"] == []
+    assert prev.json()["duplicates"] == []
+    assert prev.json()["counts"]["milestones"] == 2
+    assert prev.json()["counts"]["tasks"] == 2
+    assert prev.json()["counts"]["deadlines"] == 2
+
+    commit = client.post(
+        f"/api/students/{sid2}/excel/commit",
+        files={"file": ("multi.xlsx", exp.content, xlsx_mime)},
+        data={"duplicate_strategy": "skip"},
+        headers=h,
+    )
+    assert commit.status_code == 200
+    assert commit.json()["inserted"] == 6

@@ -436,6 +436,32 @@ export const excelApi = {
   },
   exportUrl: (studentId: string, collegeId?: string) =>
     withCollegeQuery(`/api/students/${studentId}/excel/export`, collegeId),
+  downloadExport: async (studentId: string, collegeId?: string): Promise<void> => {
+    const url = withCollegeQuery(`/api/students/${studentId}/excel/export`, collegeId);
+    const res = await fetch(url, { credentials: "include" });
+    if (!res.ok) {
+      let detail = `Export failed with status ${res.status}`;
+      try {
+        const errJson = (await res.json()) as { detail?: unknown };
+        if (errJson?.detail) detail = formatApiErrorDetail(errJson.detail, res.status);
+      } catch {
+        // ignore JSON parse errors
+      }
+      throw new ApiError(detail, res.status);
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get("content-disposition") || "";
+    const m = disp.match(/filename="?([^"]+)"?/i);
+    const filename = m ? m[1] : "unitracker_export.xlsx";
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(objUrl);
+  },
 };
 
 export const remindersApi = {

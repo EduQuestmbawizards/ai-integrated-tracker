@@ -99,6 +99,19 @@ export default function ImportExportPage() {
     }
   }
 
+  async function handleExport() {
+    if (!activeStudent) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await excelApi.downloadExport(activeStudent.id, activeCollegeId || undefined);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to export Excel workbook.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (loading || !user) {
     return (
       <div className="min-h-screen bg-[#FFFFFF] text-[#000000] flex items-center justify-center p-6">
@@ -126,13 +139,15 @@ export default function ImportExportPage() {
             </p>
           </div>
           {activeStudent && (
-            <a
-              href={excelApi.exportUrl(activeStudent.id, activeCollegeId || undefined)}
-              className="inline-flex items-center gap-2 border-2 border-[#000000] bg-[#C9A227] hover:bg-[#000000] hover:text-[#FFFFFF] px-4 py-2 text-sm font-bold no-underline"
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleExport}
+              className="inline-flex items-center gap-2 border-2 border-[#000000] bg-[#C9A227] hover:bg-[#000000] hover:text-[#FFFFFF] px-4 py-2 text-sm font-bold cursor-pointer"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
               Export .xlsx (with formulas)
-            </a>
+            </button>
           )}
         </div>
 
